@@ -24,6 +24,7 @@ let cancelFn = null, stopRun = null;
 const cancelError = () => Object.assign(new Error('취소됨'), { cancelled: true });
 function busy(on, msg = '', sub = '') {
   $('#busy').hidden = !on;
+  $('#busyNote').hidden = true;
   if (on) { $('#busyMsg').textContent = msg; $('#busySub').textContent = sub; $('#busyBar').removeAttribute('value'); }
   if (!on) { cancelFn = null; stopRun = null; $('#busyCancel').hidden = true; $('#busyCancel').disabled = false; }
 }
@@ -529,6 +530,165 @@ const LOW_CONF = 70, MAX_CROPS = 600;
 const MISS_CONF = 75, MISS_STOP = 6;
 let ocrState = null;
 
+/* ---------- 인식하는 동안 화면 켜 두기·이어하기 ---------- */
+// 화면 꺼짐 막기(Screen Wake Lock). 페이지가 가려지면 브라우저가 풀어 버리므로(W3C Screen Wake Lock 명세) 다시 보이면 다시 건다.
+const awake = { lock: null, want: false, pending: false };
+async function keepAwake(on) {
+  awake.want = on;
+  if (!('wakeLock' in navigator)) return;
+  if (on) {
+    if (awake.lock || awake.pending || document.visibilityState !== 'visible') return;
+    awake.pending = true;
+    try {
+      const l = await navigator.wakeLock.request('screen');
+      l.addEventListener('release', () => { if (awake.lock === l) awake.lock = null; });
+      if (awake.want) awake.lock = l; else l.release().catch(() => {});
+    } catch { /* 배터리 절약 모드 등으로 거절될 수 있다 — 인식은 그대로 진행 */ }
+    awake.pending = false;
+  } else if (awake.lock) {
+    const l = awake.lock; awake.lock = null;
+    l.release().catch(() => {});
+  }
+}
+let ocrRunning = false, hiddenAt = 0;
+function showBusyNote(extra = '') {
+  const n = $('#busyNote');
+  n.textContent = (extra ? extra + ' ' : '') + '인식하는 동안 이 화면을 켜 두세요' + ('wakeLock' in navigator ? '(화면이 저절로 꺼지지 않게 해 두었습니다)' : '') +
+    '. 다른 앱으로 가면 잠시 뒤 멈추고, 돌아오면 이어서 합니다. 끝낸 쪽은 이 기기에 저장되어 앱이 닫혀도 다시 열어 이어서 할 수 있습니다.';
+  n.hidden = false;
+}
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'hidden') { hiddenAt = Date.now(); return; }
+  if (awake.want) keepAwake(true);
+  if (ocrRunning && hiddenAt && Date.now() - hiddenAt > 30000) showBusyNote('화면을 벗어나 있던 동안에는 멈춰 있었을 수 있습니다. 지금 이어서 하는 중입니다.');
+  hiddenAt = 0;
+});
+
+/** 이어하기 저장소: 이 기기 브라우저의 IndexedDB(서버로 보내지 않음). 마지막 인식 하나만 둔다. */
+const OcrStore = (() => {
+  let dbp = null;
+  const open = () => dbp || (dbp = new Promise((res, rej) => {
+    const r = indexedDB.open('pdf-tool-ocr', 1);
+    r.onupgradeneeded = () => { for (const n of ['meta', 'src', 'pages']) if (!r.result.objectStoreNames.contains(n)) r.result.createObjectStore(n); };
+    r.onsuccess = () => res(r.result);
+    r.onerror = () => { dbp = null; rej(r.error); };
+    r.onblocked = () => { dbp = null; rej(new Error('저장소가 다른 창에서 쓰이는 중입니다')); };
+  }));
+  const req = (q) => new Promise((res, rej) => { q.onsuccess = () => res(q.result); q.onerror = () => rej(q.error); });
+  // 쓰기는 트랜잭션이 끝날(oncomplete) 때까지 기다린다 — 그래야 실제로 저장된 것
+  const write = async (names, fn) => {
+    const db = await open();
+    await new Promise((res, rej) => {
+      const t = db.transaction(names, 'readwrite');
+      t.oncomplete = () => res();
+      t.onerror = () => rej(t.error);
+      t.onabort = () => rej(t.error || new Error('저장 취소됨'));
+      fn(t);
+    });
+  };
+  const read = async (name, fn) => { const db = await open(); return req(fn(db.transaction(name, 'readonly').objectStore(name))); };
+  return {
+    start: (meta, bytes) => write(['meta', 'src', 'pages'], (t) => {
+      t.objectStore('pages').clear(); t.objectStore('src').put(bytes, 'last'); t.objectStore('meta').put(meta, 'last');
+    }),
+    putPage: (rec) => write(['pages'], (t) => t.objectStore('pages').put(rec, rec.index)),
+    setMeta: async (patch) => {
+      const m = await read('meta', (o) => o.get('last'));
+      if (m) await write(['meta'], (t) => t.objectStore('meta').put({ ...m, ...patch }, 'last'));
+    },
+    summary: async () => {
+      const meta = await read('meta', (o) => o.get('last'));
+      return meta ? { meta, count: await read('pages', (o) => o.count()) } : null;
+    },
+    load: async () => {
+      const meta = await read('meta', (o) => o.get('last'));
+      if (!meta) return null;
+      return { meta, pages: await read('pages', (o) => o.getAll()), bytes: await read('src', (o) => o.get('last')) };
+    },
+    clear: () => write(['meta', 'src', 'pages'], (t) => { for (const n of ['meta', 'src', 'pages']) t.objectStore(n).clear(); }),
+  };
+})();
+
+// 저장할 때는 글자층·고치기 화면에 쓰는 값만 남긴다(tesseract 의 글자별 후보 같은 큰 배열과 함수는 뺀다)
+function plainWord(w) {
+  const o = {};
+  for (const k in w) { const v = w[k]; if (v === null || (typeof v !== 'object' && typeof v !== 'function')) o[k] = v; }
+  if (w.bbox) o.bbox = { x0: w.bbox.x0, y0: w.bbox.y0, x1: w.bbox.x1, y1: w.bbox.y1 };
+  if (w.baseline) o.baseline = { ...w.baseline };
+  return o;
+}
+function pageRecord(pd) {
+  return {
+    page: pd.page, index: pd.index, conf: pd.conf, dpi: pd.dpi, dir: pd.dir, xf: pd.xf, title: pd.badge.title.replace(/ · 이 기기에 저장해 둔 결과$/, ''),
+    lines: pd.lines.map((l) => {
+      const ow = l.origWords || l.words;
+      return {
+        bbox: l.bbox ? { x0: l.bbox.x0, y0: l.bbox.y0, x1: l.bbox.x1, y1: l.bbox.y1 } : null,
+        baseline: l.baseline ? { ...l.baseline } : null,
+        origWords: ow.map(plainWord), words: l.words === ow ? null : l.words.map(plainWord),
+        crop: l.crop || null, cropX: l.cropX || null, fixed: l.fixed, deleted: !!l.deleted,
+      };
+    }),
+  };
+}
+/** 저장해 둔 쪽 결과를 되살린다. 글자층 좌표 변환은 같은 쪽·같은 배율의 viewport 와 저장한 회전 값으로 다시 만든다 */
+async function restorePage(rec, pdf, card, badge) {
+  if (rec.skipped) {
+    badge.textContent = '글자 있음 · 건너뜀';
+    card.querySelector('.txt').textContent = '이 쪽에는 이미 글자 정보가 있어 인식하지 않았습니다.';
+    return { page: rec.page, index: rec.index, skipped: true, text: '' };
+  }
+  const page = await pdf.getPage(rec.page);
+  const vp = page.getViewport({ scale: rec.xf.scale });
+  page.cleanup();
+  const un = rec.xf.rot ? unrotFn(rec.xf.rot) : null;
+  const toPdf = un ? (x, y) => { const [ox, oy] = un(x, y); return vp.convertToPdfPoint(ox, oy); } : (x, y) => vp.convertToPdfPoint(x, y);
+  const lines = rec.lines.map((r) => ({
+    bbox: r.bbox || undefined, baseline: r.baseline || undefined, origWords: r.origWords, words: r.words || r.origWords,
+    crop: r.crop || undefined, cropX: r.cropX || undefined, fixed: r.fixed, deleted: r.deleted,
+  }));
+  badge.title = (rec.title || '') + ' · 이 기기에 저장해 둔 결과';
+  card.querySelector('.meta').textContent = badge.title;
+  const pd = { page: rec.page, index: rec.index, lines, toPdf, dir: rec.dir, conf: rec.conf, card, badge, dpi: rec.dpi, xf: rec.xf };
+  renderPageResult(pd);
+  return pd;
+}
+/** 저장된 지난 인식이 있으면 글자 인식 탭 위에 알린다 */
+async function refreshResumeBanner() {
+  let s = null;
+  try { s = await OcrStore.summary(); } catch { s = null; }
+  const box = $('#ocrResume');
+  if (!s) { box.hidden = true; return null; }
+  const n = s.meta.indices.length;
+  $('#ocrResumeMsg').innerHTML = s.meta.finished
+    ? `지난번 글자 인식 결과가 이 기기에 저장되어 있습니다: <b>${esc(s.meta.name)}</b> (${n}쪽). [결과 다시 열기]를 누르면 다시 인식하지 않고 결과 파일을 다시 만듭니다.`
+    : `끝나지 않은 글자 인식이 있습니다: <b>${esc(s.meta.name)}</b> — ${n}쪽 중 ${Math.min(s.count, n)}쪽 끝남. [이어서 하기]를 누르면 끝낸 쪽은 저장된 결과를 쓰고 나머지 쪽부터 인식합니다(설정도 그때와 같게 맞춥니다).`;
+  $('#ocrResumeGo').textContent = s.meta.finished ? '결과 다시 열기' : '이어서 하기';
+  box.hidden = false;
+  return s;
+}
+$('#ocrResumeGo').addEventListener('click', async () => {
+  let job = null;
+  await run('저장된 인식 불러오는 중…', async () => {
+    job = await OcrStore.load();
+    if (!job || !job.bytes) { job = null; throw new Error('저장된 인식을 찾지 못했습니다. 이미 지웠거나 브라우저가 저장 공간을 비운 것 같습니다.'); }
+    const m = job.meta;
+    ocrSrc = { name: m.name, bytes: job.bytes, pages: m.pagesTotal };
+    $('#ocrLang').value = m.lang; $('#ocrScale').value = m.zoomOpt; $('#ocrRanges').value = m.ranges || '';
+    $('#ocrSkip').checked = m.skip; $('#ocrPrecise').checked = m.precise; $('#ocrDeskew').checked = m.deskew;
+    $('#ocrInfo').textContent = `${m.name} · 전체 ${m.pagesTotal}쪽 · ${fmtSize(job.bytes.length)} · 이 기기에 저장해 둔 사본`;
+  });
+  if (job) startOcr(job);
+});
+$('#ocrResumeDel').addEventListener('click', async () => {
+  if (!confirm('이 기기에 저장해 둔 인식 결과와 원본 사본을 지울까요? (원래 파일은 그대로입니다)')) return;
+  try { await OcrStore.clear(); } catch (e) { alert('지우지 못했습니다: ' + (e && e.message ? e.message : e)); return; }
+  $('#ocrResume').hidden = true;
+  if (ocrState) ocrState.stored = false;
+});
+// 앱을 열 때: 끝나지 않은 인식이 있으면(앱이 닫혀 멈춘 경우) 글자 인식 탭을 열어 알린다
+refreshResumeBanner().then((s) => { if (s && !s.meta.finished) document.querySelector('.tabs button[data-tab=ocr]').click(); });
+
 /** 고치기 화면에 보여 줄 원본 줄 사진(앞뒤 여백 포함, 그 줄은 주황 테두리) → JPEG Blob */
 async function cropLine(src, l) {
   const ws = l.words;
@@ -644,6 +804,8 @@ async function finishOcr(st, head) {
   if (st.noiseDropped.length) extra += `<p class="hint">※ 스캔 잡음으로 판단해 뺀 글자(한 글자·아주 작음·신뢰도 80% 미만): ${esc(st.noiseDropped.join(', '))}</p>`;
   if (st.cropSkipped) extra += `<p class="hint">※ 확인 필요한 줄이 많아 처음 ${MAX_CROPS}줄만 고치기 화면에 넣었습니다(메모리 보호).</p>`;
   if (fonts.missing) extra += `<p class="warn">※ 글꼴에 없는 글자 ${fonts.missing}개는 글자층에 넣지 못했습니다(텍스트 파일에는 들어 있음).</p>`;
+  if (st.stored) extra += `<p class="hint">※ 앱이 닫혀도 다시 열 수 있게, 이 결과와 원본 사본을 이 기기 안(브라우저 저장소)에만 저장해 두었습니다. 다음 인식을 시작하면 바뀝니다. <button class="btn small" id="ocrStoreDel">지금 지우기</button></p>`;
+  else if (st.storeErr) extra += `<p class="hint">※ 이 기기 저장 공간에 중간 결과를 저장하지 못해, 앱이 닫히면 이어서 할 수 없었습니다(${esc(st.storeErr)}).</p>`;
   showResult(
     [{ name: `${base}_OCR.pdf`, bytes: outBytes }, { name: `${base}_OCR.txt`, bytes: txtBytes, type: 'text/plain' }],
     head + `글자 인식 완료: ${pds.length}쪽 인식` + (st.results.length - pds.length ? `, ${st.results.length - pds.length}쪽 건너뜀` : '') +
@@ -657,6 +819,11 @@ async function finishOcr(st, head) {
     fb.onclick = () => openFixer(st);
     $('#resultActions').prepend(fb);
   }
+  const del = $('#ocrStoreDel');
+  if (del) del.onclick = async () => {
+    try { await OcrStore.clear(); st.stored = false; del.parentElement.textContent = '※ 이 기기에 저장해 둔 인식 결과와 원본 사본을 지웠습니다.'; }
+    catch (e) { alert('지우지 못했습니다: ' + (e && e.message ? e.message : e)); }
+  };
   const copyBtn = document.createElement('button');
   copyBtn.className = 'btn'; copyBtn.textContent = '텍스트 복사';
   copyBtn.onclick = async () => { try { await navigator.clipboard.writeText(fullText); copyBtn.textContent = '복사됨'; } catch { alert('복사하지 못했습니다. 텍스트 파일로 저장해 주세요.'); } };
@@ -691,6 +858,13 @@ function openFixer(st) {
     const n = items.filter((x) => x.l.fixed !== undefined).length;
     run('고친 내용 반영 중…', async () => {
       for (const pd of st.results) if (!pd.skipped) { pd.lines.forEach(applyFix); renderPageResult(pd); }
+      // 고친 내용도 저장본에 반영(저장본이 이 결과일 때만)
+      if (st.stored) {
+        try {
+          const sm = await OcrStore.summary();
+          if (sm && sm.meta.id === st.jobId) for (const pd of st.results) if (!pd.skipped) await OcrStore.putPage(pageRecord(pd));
+        } catch { /* 저장 실패는 결과에 영향 없음 */ }
+      }
       await finishOcr(st, `확인·고친 줄 ${n}개를 반영했습니다. `);
     });
   };
@@ -714,19 +888,22 @@ function openFixer(st) {
 }
 
 /** 쪽 그림의 한 영역만 잘라 다시 인식(PSM 은 부르는 쪽에서 정함) → 쪽 좌표의 줄 목록 */
-async function rereadRegion(w, src, bb, padX, padY, track) {
+// margin: 잘라 낸 그림 둘레에 덧댈 흰 여백(px) — 옆 글자를 넣지 않고 작은 조각만 읽을 때 쓴다
+async function rereadRegion(w, src, bb, padX, padY, track, margin = 0) {
   const x0 = Math.max(0, Math.floor(bb.x0 - padX)), y0 = Math.max(0, Math.floor(bb.y0 - padY));
   const x1 = Math.min(src.width, Math.ceil(bb.x1 + padX)), y1 = Math.min(src.height, Math.ceil(bb.y1 + padY));
+  const cw = Math.max(1, x1 - x0), ch = Math.max(1, y1 - y0), m = Math.max(0, Math.round(margin));
   const c = track(document.createElement('canvas'));
-  c.width = Math.max(1, x1 - x0); c.height = Math.max(1, y1 - y0);
+  c.width = cw + 2 * m; c.height = ch + 2 * m;
   const cx = c.getContext('2d', { alpha: false });
   cx.fillStyle = '#fff'; cx.fillRect(0, 0, c.width, c.height);
-  cx.drawImage(src, x0, y0, c.width, c.height, 0, 0, c.width, c.height);
+  cx.drawImage(src, x0, y0, cw, ch, m, m, cw, ch);
   const r = await w.recognize(c, {}, { text: true, blocks: true });
   c.width = c.height = 0;
   const ls = L.linesFromBlocks(r.data.blocks);
   L.applySpacing(ls, r.data.text);
-  return L.offsetLines(ls, x0, y0);
+  L.dropSlivers(ls);
+  return L.offsetLines(ls.filter((l) => l.words.length), x0 - m, y0 - m);
 }
 
 /**
@@ -757,8 +934,9 @@ async function rereadStitched(w, src, bb, cuts, gap, track) {
   c.width = c.height = 0;
   const ls = L.linesFromBlocks(r.data.blocks);
   L.applySpacing(ls, r.data.text);
+  L.dropSlivers(ls);
   const fx = (X) => { let s = segs[0]; for (const t of segs) if (X >= t.ox) s = t; return s.a + Math.min(Math.max(0, X - s.ox), s.b - s.a); };
-  return L.mapLines(ls, fx, (Y) => Y + y0);
+  return L.mapLines(ls.filter((l) => l.words.length), fx, (Y) => Y + y0);
 }
 
 /** 점선 이음 찾기(인식용 그림에서) */
@@ -832,16 +1010,27 @@ function rotateCanvas(src, deg, maxPixels) {
   ctx.imageSmoothingEnabled = true; ctx.imageSmoothingQuality = 'high';
   ctx.translate(W / 2, H / 2); ctx.rotate(-a); ctx.scale(k, k);
   ctx.drawImage(src, -w / 2, -h / 2);
-  const unrot = (X, Y) => {
-    const dx = (X - W / 2) / k, dy = (Y - H / 2) / k;
-    return [c * dx - s * dy + w / 2, s * dx + c * dy + h / 2];
+  // 좌표 변환을 되돌려 둔다. 남겨 두면 뒤에서 이 캔버스에 그리는 것(점선 지우기의 흰 사각형)이 엉뚱한 자리(대부분 캔버스 밖)에 그려져
+  // 기울기를 바로 세운 쪽에서는 점선이 지워지지 않았다(실제 스캔 −0.3° 쪽에서 확인)
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  const rot = { deg, W, H, k, w, h };
+  return { canvas: out, unrot: unrotFn(rot), k, rot };
+}
+/** rotateCanvas 로 바로 세운 그림의 좌표 → 원래 캔버스 좌표. 저장해 둔 값(rot)으로 이어하기 때도 같은 식을 쓴다 */
+function unrotFn(r) {
+  const a = (r.deg * Math.PI) / 180, c = Math.cos(a), s = Math.sin(a);
+  return (X, Y) => {
+    const dx = (X - r.W / 2) / r.k, dy = (Y - r.H / 2) / r.k;
+    return [c * dx - s * dy + r.w / 2, s * dx + c * dy + r.h / 2];
   };
-  return { canvas: out, unrot, k };
 }
 const SKEW_MIN_DEG = 0.3, SKEW_MIN_GAIN = 1.2;
 
 
-$('#ocrRun').addEventListener('click', () => {
+$('#ocrRun').addEventListener('click', () => startOcr(null));
+
+/** 글자 인식 시작. resume = 이 기기에 저장해 둔 지난 인식({ meta, pages, bytes }) — 끝낸 쪽은 저장된 결과를 쓰고 나머지만 인식 */
+function startOcr(resume) {
   if (!ocrSrc) return alert('먼저 PDF를 선택하세요.');
   const lang = $('#ocrLang').value;
   const zoomOpt = $('#ocrScale').value; // 'auto'(원본 해상도) | '1.5' | '2' | '3'
@@ -849,17 +1038,24 @@ $('#ocrRun').addEventListener('click', () => {
   const precise = $('#ocrPrecise').checked;
   const deskew = $('#ocrDeskew').checked;
   let indices;
-  try { indices = C.parseRanges($('#ocrRanges').value, ocrSrc.pages).flat(); } catch (e) { return alert(e.message); }
-  indices = [...new Set(indices)].sort((a, b) => a - b);
+  if (resume) indices = resume.meta.indices.slice();
+  else {
+    try { indices = C.parseRanges($('#ocrRanges').value, ocrSrc.pages).flat(); } catch (e) { return alert(e.message); }
+    indices = [...new Set(indices)].sort((a, b) => a - b);
+  }
   $('#ocrPages').innerHTML = '';
-  let cancelled = false, pdf = null;
+  $('#ocrResume').hidden = true;
+  let cancelled = false, pdf = null, completed = false;
   // 인식 중인 그림들. 취소하면 바로 비운다(멈춘 인식 작업이 큰 그림을 붙잡고 메모리를 차지하지 않게)
   const live = new Set();
   const track = (c) => { live.add(c); return c; };
   // 기다린 일이 끝난 뒤 취소됐으면 더 진행하지 않는다(취소 뒤 화면을 건드리지 않게)
   const step = async (p) => { const v = await p; if (cancelled) throw cancelError(); return v; };
 
-  run('글자 인식 준비 중…', async () => {
+  keepAwake(true);
+  ocrRunning = true;
+  return run(resume ? '저장된 인식 이어서 하는 중…' : '글자 인식 준비 중…', async () => {
+    showBusyNote();
     cancelFn = () => {
       cancelled = true;
       if (worker) { const w = worker; worker = null; workerLang = null; killedWorkers++; w.terminate(); }
@@ -867,12 +1063,34 @@ $('#ocrRun').addEventListener('click', () => {
       live.forEach((c) => { c.width = c.height = 0; }); live.clear();
       document.querySelectorAll('#ocrPages .badge').forEach((x) => { if (x.textContent === '대기') x.textContent = '취소됨'; });
     };
-    $('#busySub').textContent = '인식 모델 불러오는 중 (처음 한 번은 오래 걸립니다)';
-    let stage = '';
-    const w = await step(getWorker(lang, (m) => {
-      if (m.status === 'recognizing text') $('#busySub').textContent = `${stage} · 인식 ${Math.round(m.progress * 100)}%`;
-      else if (m.status && m.progress !== undefined && !stage) $('#busySub').textContent = `${m.status} ${Math.round(m.progress * 100)}%`;
-    }));
+    // 이어하기 저장: 새로 시작하면 원본 사본과 설정을 이 기기(IndexedDB)에 두고, 쪽을 끝낼 때마다 그 쪽 결과를 더한다.
+    // 안드로이드 Chrome 은 화면에서 가려진 페이지를 1분 뒤 멈추고(Chromium 원문 page_scheduler_impl.cc), 메모리가 모자라면
+    // 페이지를 아예 내린다. 내려가도 다시 열었을 때 끝낸 쪽부터 이어서 할 수 있게 한다.
+    const done = new Map((resume ? resume.pages : []).map((r) => [r.index, r]));
+    let jobId = resume ? resume.meta.id : null, storeOk = !!resume, storeErr = '';
+    if (!resume) {
+      jobId = Date.now();
+      try {
+        await OcrStore.start({ id: jobId, name: ocrSrc.name, size: ocrSrc.bytes.length, pagesTotal: ocrSrc.pages, indices, lang, zoomOpt, skip, precise, deskew,
+          ranges: $('#ocrRanges').value, created: jobId, finished: false }, ocrSrc.bytes);
+        storeOk = true;
+      } catch (e) { storeErr = e && e.message ? e.message : String(e); }
+    }
+    const savePage = async (rec) => {
+      if (!storeOk) return;
+      try { await OcrStore.putPage(rec); } catch (e) { storeOk = false; storeErr = e && e.message ? e.message : String(e); }
+    };
+    let stage = '', restored = 0;
+    let w = null;
+    const needWorker = async () => {
+      if (w) return w;
+      $('#busySub').textContent = '인식 모델 불러오는 중 (처음 한 번은 오래 걸립니다)';
+      w = await step(getWorker(lang, (m) => {
+        if (m.status === 'recognizing text') $('#busySub').textContent = `${stage} · 인식 ${Math.round(m.progress * 100)}%`;
+        else if (m.status && m.progress !== undefined && !stage) $('#busySub').textContent = `${m.status} ${Math.round(m.progress * 100)}%`;
+      }));
+      return w;
+    };
 
     pdf = await step(pdfjsLib.getDocument({
       data: ocrSrc.bytes.slice(), cMapUrl: abs('lib/pdfjs/cmaps/'), cMapPacked: true,
@@ -892,6 +1110,13 @@ $('#ocrRun').addEventListener('click', () => {
       progress(k, indices.length);
       $('#busyMsg').textContent = `글자 인식 중… (${k + 1} / ${indices.length})`;
       stage = `${i + 1}쪽`;
+      if (done.has(i)) {
+        $('#busySub').textContent = `${stage} · 저장된 결과 불러오는 중`;
+        results.push(await step(restorePage(done.get(i), pdf, card, badge)));
+        restored++;
+        continue;
+      }
+      await needWorker();
       const page = await step(pdf.getPage(i + 1));
 
       if (skip) {
@@ -899,7 +1124,8 @@ $('#ocrRun').addEventListener('click', () => {
         if (tc.items.some((t) => t.str && t.str.trim())) {
           badge.textContent = '글자 있음 · 건너뜀';
           card.querySelector('.txt').textContent = '이 쪽에는 이미 글자 정보가 있어 인식하지 않았습니다.';
-          results.push({ page: i + 1, skipped: true, text: '' });
+          results.push({ page: i + 1, index: i, skipped: true, text: '' });
+          await savePage({ page: i + 1, index: i, skipped: true });
           page.cleanup();
           continue;
         }
@@ -926,7 +1152,7 @@ $('#ocrRun').addEventListener('click', () => {
 
       // 기울기 보정: 글줄이 비스듬하면 tesseract 가 한 줄을 두 덩어리로 갈라 읽어 순서·정확도가 나빠진다(시험으로 확인).
       // 인식용 이미지만 바로 세우고, 찾은 글자 위치는 원래 쪽 좌표로 되돌려 글자층을 얹는다.
-      let base = canvas, ocrDpi = scale * 72, skewNote = '';
+      let base = canvas, ocrDpi = scale * 72, skewNote = '', rotInfo = null;
       let toPdf = (x, y) => vp.convertToPdfPoint(x, y);
       if (deskew) {
         $('#busySub').textContent = `${stage} · 기울기 재는 중`;
@@ -935,7 +1161,7 @@ $('#ocrRun').addEventListener('click', () => {
         if (Math.abs(sk.deg) >= SKEW_MIN_DEG && sk.gain >= SKEW_MIN_GAIN) {
           const r = rotateCanvas(canvas, sk.deg, MAX_PIXELS);
           canvas.width = canvas.height = 0;
-          base = track(r.canvas); ocrDpi = scale * 72 * r.k;
+          base = track(r.canvas); ocrDpi = scale * 72 * r.k; rotInfo = r.rot;
           toPdf = (x, y) => { const [ox, oy] = r.unrot(x, y); return vp.convertToPdfPoint(ox, oy); };
           skewNote = ` · 기울기 ${sk.deg > 0 ? '+' : ''}${sk.deg}° 바로 세워 인식`;
         }
@@ -947,6 +1173,7 @@ $('#ocrRun').addEventListener('click', () => {
       await step(nextFrame());
       const { chains: leaders, boxes: inkBoxes } = findLeaders(base, ocrDpi);
       const leaderSaved = eraseLeaders(base, leaders);
+      if (window.__ocrDebugImg) window.__ocrDebugImg.push(base.toDataURL('image/png')); // 시험용: 1차 인식에 넘기는 그림(평소엔 없음)
 
       await step(w.setParameters({ user_defined_dpi: String(Math.round(ocrDpi)), tessedit_pageseg_mode: '3' }));
       // 1차: 그린 그대로 인식
@@ -973,6 +1200,8 @@ $('#ocrRun').addEventListener('click', () => {
       }
       // 띄어쓰기는 잡음 제거 전 줄 목록 기준으로 맞춘다(문장 텍스트와 줄 수가 같아야 하므로)
       L.applySpacing(lines, res.data.text);
+      L.dropSlivers(lines);
+      lines = lines.filter((l) => l.words.length);
       const dbg = (what) => { if (window.__ocrDebug) window.__ocrDebug.push({ page: i + 1, what, lines: lines.map((l) => ({ t: L.lineText(l), b: l.bbox && [l.bbox.x0, l.bbox.y0, l.bbox.x1, l.bbox.y1].map(Math.round), c: Math.round(L.meanConf([l])) })) }); }; // 시험용 기록(평소엔 없음)
       dbg('1차');
       // 표의 항목명 칸처럼 위아래로 쌓인 글자를 tesseract 가 세로쓰기 한 줄로 묶어 엉뚱하게 읽는 경우가 있다.
@@ -994,9 +1223,15 @@ $('#ocrRun').addEventListener('click', () => {
       }
       // 점선이 있던 행: 점을 지운 그림에서 행 영역을 '한 줄'(PSM 7)로 다시 읽어 바꿔 끼운다.
       // (점을 지우면 제목과 쪽 번호 사이가 벌어져 tesseract 가 행을 통째로 빠뜨리거나 쪽 번호를 떼어 놓는다 — 시험으로 확인)
-      let leaderNote = '';
+      let leaderNote = '', colNote = '', gutter = null, nSplit = 0;
       if (leaders.length) {
-        const rows = L.leaderRows(lines, leaders);
+        // 2단 목차: 단 사이 여백을 건너 한 줄로 묶인 줄을 먼저 단마다 나눈다
+        const sc = L.splitColumns(lines, leaders);
+        lines = sc.lines; gutter = sc.gutter; nSplit = sc.split;
+        if (window.__ocrDebug) window.__ocrDebug.push({ page: i + 1, what: `단 사이 여백 ${sc.gutter ? sc.gutter.map(Math.round).join('~') : '없음'}, 나눈 줄 ${sc.split}`, lines: [] });
+        const lr = L.leaderRows(lines, leaders, gutter);
+        const rows = lr.rows;
+        lines = lr.lines; // 두 단에 걸친 줄은 나뉘어 있다
         $('#busySub').textContent = `${i + 1}쪽 · 점선 있는 줄 ${rows.length}개 다시 읽기`;
         await step(w.setParameters({ tessedit_pageseg_mode: '7' }));
         for (const g of rows) {
@@ -1013,7 +1248,13 @@ $('#ocrRun').addEventListener('click', () => {
           }
           // 채택 기준: 품질 점수(낱말 신뢰도×글자 수의 합)가 더 높고, 평균 신뢰도가 60% 이상
           // (처음 인식이 쪽 번호를 빠뜨린 경우 평균 신뢰도만 보면 빠진 쪽이 이겼다 — 시험으로 확인)
-          if (L.meanConf(nl) < 60 || L.qualityScore(nl) < L.qualityScore(g.lines)) continue;
+          if (window.__ocrDebug) window.__ocrDebug.push({ page: i + 1, what: `점선행 ${[g.bbox.x0, g.bbox.y0, g.bbox.x1, g.bbox.y1].map(Math.round)} H${Math.round(g.H)} [${g.lines.map(L.lineText).join(' | ')}] → [${nl.map(L.lineText).join(' | ')}] q ${Math.round(L.qualityScore(g.lines))}(${Math.round(L.qualityScore(g.lines.filter((l) => !L.junkLine(l))))})/${Math.round(L.qualityScore(nl))}`, lines: [] });
+          // 원래 줄 쪽 점수에서는 찌꺼기 줄(글자 없음, 또는 2글자 이하·신뢰도 70 미만)을 뺀다 — 바꾸면 같이 지워진다
+          const core = g.lines.filter((l) => !L.junkLine(l));
+          if (L.meanConf(nl) < 60 || L.qualityScore(nl) < L.qualityScore(core)) continue;
+          // 쪽 번호 지키기: 처음 읽은 맨 오른쪽 낱말이 숫자만이고 다시 읽은 것은 숫자에 다른 글자가 섞였으면('269'→'26?')
+          // 같은 자리이면 처음 것을 쓴다(시험: 실제 목차 8쪽 '보는 경우 269')
+          L.keepPageNumber(core, nl);
           // 그 줄들을 빼고, 맨 앞 줄이 있던 자리에 다시 읽은 줄을 넣는다(읽는 순서 유지)
           const out = [];
           let put = false;
@@ -1029,7 +1270,7 @@ $('#ocrRun').addEventListener('click', () => {
       // 평균 신뢰도가 70% 이상이고 원래 조각들보다 낮지 않으며 글자를 크게 잃지 않을 때 바꾼다.
       let fragNote = '';
       const tFrag = performance.now();
-      const frags = L.fragmentedRows(lines);
+      const frags = L.fragmentedRows(lines, gutter);
       if (frags.length) {
         $('#busySub').textContent = `${i + 1}쪽 · 조각난 줄 ${frags.length}개 다시 읽기`;
         await step(w.setParameters({ tessedit_pageseg_mode: '7' }));
@@ -1037,7 +1278,11 @@ $('#ocrRun').addEventListener('click', () => {
         const chars = (ls) => ls.reduce((a, l) => a + L.lineText(l).replace(/\s/g, '').length, 0);
         for (const g of frags) {
           const nl = await step(rereadRegion(w, base, g.bbox, 0.3 * g.H, 0.25 * g.H, track));
-          if (!nl.length || L.meanConf(nl) < 70 || L.meanConf(nl) < L.meanConf(g.lines) - 2 || chars(nl) < 0.8 * chars(g.lines)) continue;
+          if (window.__ocrDebug) window.__ocrDebug.push({ page: i + 1, what: `조각행 ${[g.bbox.x0, g.bbox.y0, g.bbox.x1, g.bbox.y1].map(Math.round)} H${Math.round(g.H)} [${g.lines.map((l) => L.lineText(l) + '@' + [l.bbox.x0, l.bbox.y0, l.bbox.x1, l.bbox.y1].map(Math.round)).join(' | ')}] → [${nl.map((l) => L.lineText(l) + '@' + [l.bbox.x0, l.bbox.y0, l.bbox.x1, l.bbox.y1].map(Math.round)).join(' | ')}] c ${Math.round(L.meanConf(g.lines))}/${Math.round(L.meanConf(nl))}`, lines: [] });
+          // 글자 수는 키 큰(행 높이 75% 이상) 줄끼리만 견준다: 키 작은 조각은 위아래로 갈린 글자·찌꺼기라 셀 것이 아니다
+          // (시험: 실제 목차 8쪽 '20 DEER 249 | T OO' → '20 무창층 269' 를 찌꺼기 'T OO' 글자 수 때문에 받지 않았다)
+          const full = g.lines.filter((l) => l.bbox.y1 - l.bbox.y0 >= 0.75 * g.H);
+          if (!nl.length || L.meanConf(nl) < 70 || L.meanConf(nl) < L.meanConf(g.lines) - 2 || chars(nl) < 0.8 * chars(full.length ? full : g.lines)) continue;
           const out = [];
           let put = false;
           for (const l of lines) {
@@ -1049,6 +1294,34 @@ $('#ocrRun').addEventListener('click', () => {
         await step(w.setParameters({ tessedit_pageseg_mode: '3' }));
         if (fixed) fragNote = ` · 조각난 줄 ${fixed}개 다시 읽음`;
         if (window.__ocrDebug) window.__ocrDebug.push({ page: i + 1, what: `조각난 행 ${frags.length}개 중 ${fixed}개 바꿈 (${Math.round(performance.now() - tFrag)}ms)`, lines: [] });
+      }
+      // 줄 앞 번호 다시 읽기: 인식된 줄 바로 왼쪽에 글자 덩어리 몇 개만 남아 있으면(목차 항목 번호가 빠진 경우) 그 자리만
+      // 한 줄(PSM 7)로 읽어, 낱말 하나가 번호 모양('25', '3.', '2.1', '4)')이고 신뢰도 80% 이상일 때만 줄 앞에 붙인다.
+      let numNote = '';
+      const tNum = performance.now();
+      const orph = L.orphanPrefixes(lines, inkBoxes, leaders);
+      if (orph.length) {
+        $('#busySub').textContent = `${i + 1}쪽 · 줄 앞 번호 ${orph.length}곳 다시 읽기`;
+        await step(w.setParameters({ tessedit_pageseg_mode: '7' }));
+        let got = 0;
+        for (const o of orph) {
+          // 오른쪽은 줄 첫 글자를 넣지 않게 간격 안에서만 넓힌다
+          const bb = { x0: o.bbox.x0 - 0.3 * o.H, y0: o.bbox.y0 - 0.3 * o.H, x1: o.bbox.x1 + Math.max(0, Math.min(0.3 * o.H, o.gap - 0.1 * o.H)), y1: o.bbox.y1 + 0.3 * o.H };
+          const nl = await step(rereadRegion(w, base, bb, 0, 0, track, 0.5 * o.H));
+          const ws = nl.flatMap((l) => l.words);
+          const ok = ws.length === 1 && /^[0-9]{1,3}([.)]|\.[0-9]{1,2})?$/.test(ws[0].text.trim()) && ws[0].confidence >= 80;
+          if (window.__ocrDebug) window.__ocrDebug.push({ page: i + 1, what: `줄 앞 번호 ${[o.bbox.x0, o.bbox.y0, o.bbox.x1, o.bbox.y1].map(Math.round)} n${o.n} H${Math.round(o.H)} [${L.lineText(o.line)}] → [${ws.map((x) => x.text.trim() + ':' + Math.round(x.confidence)).join(' ')}] ${ok ? '붙임' : '버림'}`, lines: [] });
+          if (!ok) continue;
+          const at = lines.indexOf(o.line);
+          if (at < 0) continue;
+          const wd = ws[0];
+          lines[at] = { ...o.line, words: [{ ...wd, spaceAfter: true }].concat(o.line.words),
+            bbox: { ...o.line.bbox, x0: Math.min(o.line.bbox.x0, wd.bbox.x0), y0: Math.min(o.line.bbox.y0, wd.bbox.y0), y1: Math.max(o.line.bbox.y1, wd.bbox.y1) } };
+          got++;
+        }
+        await step(w.setParameters({ tessedit_pageseg_mode: '3' }));
+        if (got) numNote = ` · 줄 앞 번호 ${got}개 다시 읽어 붙임`;
+        if (window.__ocrDebug) window.__ocrDebug.push({ page: i + 1, what: `줄 앞 번호 ${orph.length}곳 중 ${got}개 붙임 (${Math.round(performance.now() - tNum)}ms)`, lines: [] });
       }
       // 빠진 글줄 다시 읽기: tesseract 가 글줄을 통째로 빠뜨리는 경우가 있다(글줄이 드문드문한 쪽에서 시험으로 확인 —
       // 빠진 줄은 신뢰도 표시도 없어 고치기 화면에도 안 나온다). 인식된 줄 밖에 글자 크기 덩어리가 줄지어 남아 있으면
@@ -1076,6 +1349,58 @@ $('#ocrRun').addEventListener('click', () => {
         await step(w.setParameters({ tessedit_pageseg_mode: '3' }));
         if (got) missNote = ` · 빠진 줄 ${got}개 다시 읽어 넣음`;
       }
+      // 다시 읽은 영역이 두 단에 걸쳐 줄이 다시 합쳐졌으면 한 번 더 나눈다
+      if (gutter) {
+        const sc2 = L.splitColumns(lines, leaders, gutter);
+        lines = sc2.lines; nSplit += sc2.split;
+      }
+      if (nSplit) colNote = ` · 두 단에 걸친 줄 ${nSplit}개를 단마다 나눔`;
+      // 같은 자리를 두 번 읽은 줄(tesseract 가 겹친 두 줄로 내놓는 경우) 빼기 — 언어 다시 확인 앞뒤로
+      let nDup = L.dropDuplicates(lines);
+      lines = nDup.lines; nDup = nDup.removed;
+      // 언어 다시 확인('한국어+영어'일 때): tesseract 는 낱말마다 바로 앞 낱말의 언어를 먼저 써 보고 받아들일 만하면
+      // 다른 언어를 시도하지 않아(tesseract 원문 control.cpp), 영어 다음 한글을 영어로 읽거나('연소할'→'HASH')
+      // '화재저항(Fire' 처럼 괄호로 붙은 덩어리의 한쪽을 망가뜨린다('(Fire'→'(타6'). 미심쩍은 조각이 있는 줄만
+      // '한국어만'·'영어만'으로 한 번씩 더 읽고, 글자 위치로 맞춰 그 자리를 더 확실한 조각으로 채운다
+      // (언어 바꾸기는 모델을 다시 읽지 않아 0.1초 안쪽 — 시험으로 확인).
+      let korNote = '';
+      const korPage = lang === 'kor+eng' && L.koreanPage(lines);
+      const sus = lang === 'kor+eng' ? lines.filter((l) => l.bbox && L.suspectLatin(l, leaders, korPage)) : [];
+      if (sus.length) {
+        $('#busySub').textContent = `${i + 1}쪽 · 글자 다시 확인 ${sus.length}줄`;
+        const alt = sus.map(() => []);
+        const readAll = async (code) => {
+          await step(w.reinitialize([code], 1));
+          await step(w.setParameters({ user_defined_dpi: String(Math.round(ocrDpi)), tessedit_pageseg_mode: '7' }));
+          for (let s = 0; s < sus.length; s++) {
+            const l = sus[s], H = l.bbox.y1 - l.bbox.y0;
+            const kl = await step(rereadRegion(w, base, l.bbox, 0.3 * H, 0.2 * H, track));
+            const ov = (k) => k.bbox ? Math.min(k.bbox.y1, l.bbox.y1) - Math.max(k.bbox.y0, l.bbox.y0) : -Infinity;
+            const k = kl.reduce((bst, x) => (!bst || ov(x) > ov(bst) ? x : bst), null);
+            if (k && ov(k) > 0) alt[s].push({ line: k, kind: code });
+          }
+        };
+        let fixedK = 0;
+        try {
+          await readAll('kor');
+          await readAll('eng');
+        } finally {
+          if (!cancelled) {
+            await w.reinitialize(['kor', 'eng'], 1);
+            await w.setParameters({ user_defined_dpi: String(Math.round(ocrDpi)), tessedit_pageseg_mode: '3' });
+          }
+        }
+        sus.forEach((l, s) => {
+          if (!alt[s].length) return;
+          const r = L.mergeReadings(l, alt[s], korPage);
+          if (window.__ocrDebug) window.__ocrDebug.push({ page: i + 1, what: `글자확인 A="${L.lineText(l)}" ` + alt[s].map((x) => `${x.kind}="${L.lineText(x.line)}"`).join(' ') + ` → ${r.changed ? L.lineText(r.line) : '(그대로)'}`, lines: [], raw: JSON.parse(JSON.stringify({ a: l, alts: alt[s], korPage })) });
+          if (r.changed) { lines[lines.indexOf(l)] = r.line; fixedK += r.changed; }
+        });
+        if (fixedK) korNote = ` · ${fixedK}곳을 한국어만·영어만으로 다시 읽어 고침`;
+        if (window.__ocrDebug) window.__ocrDebug.push({ page: i + 1, what: `글자 다시 확인 ${sus.length}줄, ${fixedK}곳 고침`, lines: [] });
+      }
+      { const dd = L.dropDuplicates(lines); lines = dd.lines; nDup += dd.removed; }
+      const dupNote = nDup ? ` · 겹쳐 두 번 읽힌 줄 ${nDup}개 뺌` : '';
       dbg('다시 읽기 뒤');
       restoreLeaders(base, leaderSaved);
       if (leaders.length) {
@@ -1095,7 +1420,7 @@ $('#ocrRun').addEventListener('click', () => {
       const ol = Math.hypot(o1[0] - o0[0], o1[1] - o0[1]);
       const dir = [(o1[0] - o0[0]) / ol, (o1[1] - o0[1]) / ol];
       // 쪽 신뢰도: 세로줄·점선 줄·조각난 줄·빠진 줄을 다시 읽었으면 바뀐 뒤의 낱말 신뢰도 평균, 아니면 tesseract 의 쪽 신뢰도
-      const conf = Math.round(vertNote || leaderNote || fragNote || missNote ? L.meanConf(lines) : res.data.confidence || 0);
+      const conf = Math.round(vertNote || colNote || leaderNote || fragNote || numNote || missNote || korNote || dupNote ? L.meanConf(lines) : res.data.confidence || 0);
       // 고치기 화면용: 신뢰도 낮은 낱말이 있는 줄은 원본 줄 사진을 잘라 둔다(인식에 쓴 그림에서, 메모리 보호로 최대 MAX_CROPS 줄)
       for (const l of lines) {
         l.origWords = l.words;
@@ -1103,11 +1428,13 @@ $('#ocrRun').addEventListener('click', () => {
           if (cropCount < MAX_CROPS) { l.crop = await step(cropLine(base, l)); cropCount++; } else cropSkipped++;
         }
       }
-      badge.title = `인식 해상도 ${Math.round(ocrDpi)} DPI` + (dpiNote ? ` (${dpiNote})` : '') + skewNote + ` · 채택: ${pass} 이미지` + vertNote + leaderNote + fragNote + missNote;
+      badge.title = `인식 해상도 ${Math.round(ocrDpi)} DPI` + (dpiNote ? ` (${dpiNote})` : '') + skewNote + ` · 채택: ${pass} 이미지` + vertNote + colNote + leaderNote + fragNote + numNote + missNote + korNote + dupNote;
       card.querySelector('.meta').textContent = badge.title; // 휴대폰에서는 title 이 안 보이므로 본문에도 표시
-      const pd = { page: i + 1, index: i, lines, toPdf, dir, conf, card, badge, dpi: Math.round(ocrDpi) };
+      const pd = { page: i + 1, index: i, lines, toPdf, dir, conf, card, badge, dpi: Math.round(ocrDpi), xf: { scale, rot: rotInfo } };
       renderPageResult(pd);
       results.push(pd);
+      $('#busySub').textContent = `${stage} · 결과 저장 중`;
+      await savePage(pageRecord(pd));
 
       canvas.width = canvas.height = 0;
       base.width = base.height = 0;
@@ -1115,13 +1442,19 @@ $('#ocrRun').addEventListener('click', () => {
       page.cleanup();
     }
     await step(pdf.destroy()); pdf = null;
-    ocrState = { src: ocrSrc, results, reduced, noiseDropped, cropSkipped };
+    if (storeOk) { try { await OcrStore.setMeta({ finished: true }); } catch (e) { storeOk = false; storeErr = e && e.message ? e.message : String(e); } }
+    ocrState = { src: ocrSrc, results, reduced, noiseDropped, cropSkipped, jobId, stored: storeOk, storeErr };
     progress(indices.length, indices.length, '저장하는 중');
     $('#busyMsg').textContent = '검색 가능한 PDF 만드는 중…';
     await nextFrame();
-    await finishOcr(ocrState, '');
-  }, true);
-});
+    completed = true;
+    await finishOcr(ocrState, restored ? `이 기기에 저장해 둔 ${restored}쪽 결과를 이어 썼습니다. ` : '');
+  }, true).then(() => {
+    ocrRunning = false;
+    keepAwake(false);
+    if (!completed) refreshResumeBanner(); // 취소·오류로 멈췄으면 [이어서 하기]를 보여 준다
+  });
+}
 
 /* ---------- 오프라인(서비스 워커) ---------- */
 if ('serviceWorker' in navigator) {

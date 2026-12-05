@@ -205,7 +205,7 @@
         while (a < b) { const m = (a + b) >> 1; if (arr[m].cx < c.cx + lo) a = m + 1; else b = m; }
         for (let i = a; i < arr.length && arr[i].cx <= c.cx + hi; i++) {
           const d = arr[i];
-          if (d.used || Math.abs(d.cy - c.cy) > Math.max(1.5, 0.5 * c.s)) continue;
+          if (d.used || d.x0 <= c.x1 || Math.abs(d.cy - c.cy) > Math.max(1.5, 0.5 * c.s)) continue;
           if (d.s > 2 * c.s || d.s < 0.5 * c.s) continue;
           if (!best || d.cx < best.cx) best = d;
           break;
@@ -220,7 +220,9 @@
       const ch = [c], gaps = [];
       let cur = c;
       for (;;) {
-        let lo = 1.2 * cur.s, hi = maxGap;
+        // 바로 오른쪽의 겹치지 않는 점부터 본다. 흐린 스캔에서는 점이 번져 간격이 점 크기의 1.3배쯤까지 좁아지므로
+        // (200 DPI 잡음 시험에서 확인) 하한을 점 크기의 1.2배로 두면 점을 하나씩 건너뛰어 엮고, 그 결과 둘레 점 비율이 0.5로 떨어져 점선을 놓친다.
+        let lo = 0.5 * cur.s, hi = maxGap;
         if (gaps.length >= 2) { const g = gaps.slice().sort((a, b) => a - b)[gaps.length >> 1]; lo = Math.max(lo, 0.6 * g); hi = Math.min(hi, 1.6 * g); }
         const nx = nextDot(cur, lo, hi);
         if (!nx) break;
@@ -242,9 +244,11 @@
       const iso = ch.reduce((a, d) => a + d.a, 0) / Math.max(1, dark);
       const fill = ch.reduce((a, d) => a + d.a / ((d.x1 - d.x0 + 1) * (d.y1 - d.y0 + 1)), 0) / ch.length;
       if (globalThis.__leaderDebug) globalThis.__leaderDebug.push /* 시험용 기록(평소엔 없음) */ ({ n: ch.length, cy: Math.round(ch[0].cy), x0: rx0, s: +sm.toFixed(1), scv: +scv.toFixed(3), iso: +iso.toFixed(3), fill: +fill.toFixed(2), gcv: +(sd / mean).toFixed(3) });
-      // 점선으로 잘못 보면 글자를 지우게 되므로(되돌릴 수 없는 손실) 세 조건을 모두 요구한다.
-      // 시험값: 점선 iso 0.99~1.0·크기 변동 0.07 이하·채움 0.72 이상 / 작은 글씨를 잘못 이은 것 iso 0.45~0.6·0.10~0.16·0.50~0.55
-      if (iso < 0.8 || scv > 0.25 || fill < 0.6) continue;
+      // 점선으로 잘못 보면 글자를 지우게 되므로(되돌릴 수 없는 손실) 조건을 모두 요구한다.
+      // 시험값(이웃 점을 건너뛰지 않고 이은 뒤): 점선 iso 0.995 이상·크기 변동 0.11 이하·채움 0.65 이상·간격 변동 0.094 이하
+      // / 흐린 작은 글씨(글자 하나가 한 덩어리로 뭉친 것)를 잘못 이은 것 iso 0.82~0.99·채움 0.51~0.57·간격 변동 0.12~0.33.
+      // 채움이 0.60~0.65로 애매하면 간격이 고를 때(변동 0.1 이하)만 점선으로 본다.
+      if (iso < 0.8 || scv > 0.25 || fill < 0.6 || (fill < 0.65 && sd / mean > 0.1)) continue;
       ch.forEach((d) => (d.used = true));
       chains.push({
         x0: Math.min(...ch.map((d) => d.x0)), y0: Math.min(...ch.map((d) => d.y0)),

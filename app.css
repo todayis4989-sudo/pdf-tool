@@ -98,3 +98,7 @@ footer { text-align: center; color: var(--muted); font-size: .8rem; padding: 20p
 #fixText { width: 100%; font: inherit; font-size: 1.15rem; line-height: 1.45; padding: 10px; border-radius: 8px; border: 1px solid var(--line, #ccd); box-sizing: border-box; }
 .fixbtns .btn { flex: 1; white-space: nowrap; padding-left: 6px; padding-right: 6px; }
 #fixOrig mark { background: #ffe0b2; }
+.busy .note { margin-top: 8px; line-height: 1.45; text-align: left; }
+.resume { border-color: var(--warn); margin-bottom: 10px; }
+.resume p { margin: 0 0 8px; }
+.resume[hidden] { display: none; }

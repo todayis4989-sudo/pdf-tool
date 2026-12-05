@@ -214,7 +214,7 @@
       return best;
     };
     // 3) 이어 붙이기
-    const chains = [];
+    const chains = [], shorts = [];
     for (const c of cand) {
       if (c.used) continue;
       const ch = [c], gaps = [];
@@ -228,7 +228,7 @@
         if (!nx) break;
         gaps.push(nx.cx - cur.cx); ch.push(nx); cur = nx;
       }
-      if (ch.length < 6) continue;
+      if (ch.length < 4) continue;
       const mean = gaps.reduce((a, b) => a + b, 0) / gaps.length;
       const sd = Math.sqrt(gaps.reduce((a, b) => a + (b - mean) ** 2, 0) / gaps.length);
       if (sd / mean > 0.35) continue;
@@ -249,13 +249,31 @@
       // / 흐린 작은 글씨(글자 하나가 한 덩어리로 뭉친 것)를 잘못 이은 것 iso 0.82~0.99·채움 0.51~0.57·간격 변동 0.12~0.33.
       // 채움이 0.60~0.65로 애매하면 간격이 고를 때(변동 0.1 이하)만 점선으로 본다.
       if (iso < 0.8 || scv > 0.25 || fill < 0.6 || (fill < 0.65 && sd / mean > 0.1)) continue;
-      ch.forEach((d) => (d.used = true));
-      chains.push({
+      const chain = {
         x0: Math.min(...ch.map((d) => d.x0)), y0: Math.min(...ch.map((d) => d.y0)),
         x1: Math.max(...ch.map((d) => d.x1)), y1: Math.max(...ch.map((d) => d.y1)),
         n: ch.length, cy: ch.reduce((a, d) => a + d.cy, 0) / ch.length, size: ch.reduce((a, d) => a + d.s, 0) / ch.length,
-        dots: ch.map(({ x0, y0, x1, y1 }) => ({ x0, y0, x1, y1 })),
-      });
+        dots: ch.map(({ x0, y0, x1, y1 }) => ({ x0, y0, x1, y1 })), pitch: mean,
+      };
+      ch.forEach((d) => (d.used = true)); // 짧은 것도 표시해 둔다(5개짜리의 뒤 4개가 또 잡히지 않게)
+      if (ch.length < 6) shorts.push(chain); // 점 4~5개짜리는 아래에서 따로 따진다
+      else chains.push(chain);
+    }
+    // 점 4~5개짜리 짧은 점선: 제목이 길어 점선이 짧아진 목차 줄(시험: 실제 목차 10쪽 '05 UVCE(…Explosion) ···· 471'의 점 4개가
+    // 점선으로 잡히지 않아 '+++'로 읽힘). 짧은 점 줄은 글자 조각일 수도 있으므로, 위 조건을 모두 통과하고 다시
+    // ① 같은 쪽의 긴 점선(점 6개 이상)이 3개 이상 있고 ② 점 크기·간격이 긴 점선들의 중앙값과 ±25% 안이며
+    // ③ 오른쪽 끝이 긴 점선 2개 이상의 오른쪽 끝과 점 간격 한 칸 안에 맞을 때만 점선으로 본다(목차 점선은 쪽 번호 앞에서 끝이 맞춰짐).
+    // 이렇게 찾은 짧은 점선은 그림에서 지우지 않는다: 점 4개를 지운 것만으로도 tesseract 의 쪽 전체 배치 분석이 달라져
+    // 다른 줄의 결과와 '채택 이미지'까지 바뀌었다(시험: 실제 목차 8쪽 52/59 → 47/59). 읽은 뒤 그 자리 기호 낱말만 점 글자로 바꾼다.
+    if (chains.length >= 3 && shorts.length) {
+      const med = (a) => a.slice().sort((p, q) => p - q)[a.length >> 1];
+      const ms = med(chains.map((c) => c.size)), mp = med(chains.map((c) => c.pitch));
+      for (const c of shorts) {
+        if (Math.abs(c.size - ms) > 0.25 * ms || Math.abs(c.pitch - mp) > 0.25 * mp) continue;
+        if (chains.filter((L) => Math.abs(L.x1 - c.x1) <= mp).length < 2) continue;
+        c.short = true; // 그림에서는 지우지 않는다(app.js eraseLeaders) — 글자 단계에서 점 글자로만 바꾼다
+        chains.push(c);
+      }
     }
     return chains;
   }

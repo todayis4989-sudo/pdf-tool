@@ -568,6 +568,92 @@
   // 영어 전용 결과로 받아들일 꼴: 영문자·숫자와 흔한 문장부호만
   const CLEAN_EN = /^[A-Za-z0-9.,:;'’\-–−/&%]+$/;
 
+  /**
+   * 한글 낱말 셋 중 둘(다수결) 준비: 줄(line, 한국어+영어 결과를 고친 것)과 '한국어만' 읽은 줄(kor)에서
+   * 같은 자리(가로로 70% 넘게 겹침)의 한글 낱말이 글자 수는 같은데 다르게 읽힌 곳을 찾는다.
+   * 시험(실제 목차 8·10쪽): '내화채움구소'·'방폭구소'(한국어+영어) ↔ '구조'(한국어만), 글자 신뢰도는 양쪽 모두 98~99라
+   * 신뢰도로는 가를 수 없다. 기록된 시험 자료에서 둘이 엇갈린 7곳 중 한국어만이 맞은 곳 4, 한국어+영어가 맞은 곳 1
+   * ('자동방화셔터' ↔ '셔트')이라 어느 한쪽을 늘 믿을 수 없어, 배율을 바꿔 처음과 같은 '한국어+영어'로 한 번 더 읽어 다수결로 정한다(app.js).
+   * 반환: [{ wi, a, k }] (wi: line.words 번호, a·k: 앞뒤 문장부호를 뺀 한글 부분)
+   */
+  function hangulDisagreements(line, kor) {
+    const out = [];
+    if (!kor || !kor.words) return out;
+    const kt = spaceTokens(kor);
+    for (const t of spaceTokens(line)) {
+      const a = hangulCore(t.text);
+      if (!a) continue;
+      const k = overlapToken(t, kt);
+      const kc = k && hangulCore(k.text);
+      if (!kc || kc === a || kc.length !== a.length) continue;
+      // 다른 글자 자리의 낱말 신뢰도(그 글자가 든 tesseract 낱말의 신뢰도, 자리 가운데 가장 낮은 값)
+      const diff = Array.from(a).map((ch, j) => (ch !== kc[j] ? j : -1)).filter((j) => j >= 0);
+      const at = (ln, tok, core) => {
+        const ws = tok.ws.map((i) => ln.words[i]), parts = ws.map((w) => String(w.text || '').trim()), p = parts.join('').indexOf(core);
+        return Math.min(...diff.map((j) => { let q = p + j, n = 0; while (n < parts.length - 1 && q >= parts[n].length) q -= parts[n++].length; return ws[n].confidence || 0; }));
+      };
+      out.push({ ws: t.ws, a, k: kc, aC: at(line, t, a), kC: at(kor, k, kc) });
+    }
+    return out;
+  }
+  // 띄어쓰기 단위 묶음(tesseract 는 한글을 한 글자씩 낱말로 내놓기도 한다 — 시험: '방폭구소'가 '방'·'폭'·'구'·'소' 네 낱말)
+  // 반환 [{ ws: [낱말 번호], text, bbox: {x0, x1} }] — 점선 점 글자가 든 묶음은 뺀다
+  function spaceTokens(line) {
+    const out = [];
+    let cur = null;
+    line.words.forEach((w, i) => {
+      if (!cur) cur = { ws: [], text: '', bbox: null, leader: false };
+      cur.ws.push(i); cur.text += String(w.text || '').trim(); cur.leader = cur.leader || !!w.leader;
+      if (w.bbox) cur.bbox = cur.bbox ? { x0: Math.min(cur.bbox.x0, w.bbox.x0), x1: Math.max(cur.bbox.x1, w.bbox.x1) } : { x0: w.bbox.x0, x1: w.bbox.x1 };
+      if (w.spaceAfter || i === line.words.length - 1) { out.push(cur); cur = null; }
+    });
+    return out.filter((t) => t.bbox && !t.leader);
+  }
+  // 앞뒤 문장부호를 뺀 한글 부분(2글자 이상, 한글만일 때)
+  function hangulCore(t) {
+    const c = String(t || '').replace(/^[^가-힣]+|[^가-힣]+$/g, '');
+    return c.length >= 2 && /^[가-힣]+$/.test(c) ? c : '';
+  }
+  // 묶음 t 와 가로로 가장 많이 겹치는 묶음(겹침이 둘 중 넓은 폭의 70% 이상일 때만)
+  function overlapToken(t, list) {
+    let best = null, bo = 0;
+    for (const k of list) {
+      const o = Math.min(t.bbox.x1, k.bbox.x1) - Math.max(t.bbox.x0, k.bbox.x0);
+      if (o > bo) { bo = o; best = k; }
+    }
+    return best && bo >= 0.7 * Math.max(t.bbox.x1 - t.bbox.x0, best.bbox.x1 - best.bbox.x0) ? best : null;
+  }
+  /** 다수결 적용: k2(배율을 바꿔 한 번 더 읽은 줄)의 같은 자리 묶음이 '한국어만' 결과와 같으면 그쪽으로 바꾼다.
+   *  k2 가 한국어+영어 결과와 같거나 둘 다와 다르면 그대로 둔다. 글자 수가 같으므로 글자 자리대로 각 낱말에 나눠 넣는다.
+   *  반환 { line, changed } */
+  function applyHangulVotes(line, dis, k2) {
+    let changed = 0;
+    const words = line.words.slice(), k2t = k2 ? spaceTokens(k2) : [];
+    for (const d of dis) {
+      const ws = d.ws.map((i) => words[i]);
+      const bb = ws.filter((w) => w.bbox);
+      if (!bb.length) continue;
+      const v = overlapToken({ bbox: { x0: Math.min(...bb.map((w) => w.bbox.x0)), x1: Math.max(...bb.map((w) => w.bbox.x1)) } }, k2t);
+      // 셋째 읽기가 '한국어만'과 같고, 다른 글자 자리에서 '한국어만'의 낱말 신뢰도가 원래보다 높을 때만 바꾼다
+      // (시험: 맞게 바뀐 '구소'→'구조' 83→95·91→96, 바뀌면 안 되는 '저수량을'→'울' 79→66·'적용기준'→'순' 79→0)
+      if (!v || hangulCore(v.text) !== d.k || !(d.kC > d.aC)) continue;
+      const parts = ws.map((w) => String(w.text || '').trim()), T = parts.join(''), p = T.indexOf(d.a);
+      if (p < 0) continue;
+      const T2 = T.slice(0, p) + d.k + T.slice(p + d.a.length);
+      let off = 0;
+      d.ws.forEach((wi, j) => {
+        const n = parts[j].length, t2 = T2.slice(off, off + n);
+        off += n;
+        if (t2 === parts[j]) return;
+        const w = words[wi], cs = Array.from(t2);
+        const sy = w.symbols && w.symbols.length === cs.length ? w.symbols.map((y, q) => ({ ...y, text: cs[q] })) : undefined;
+        words[wi] = { ...w, text: t2, symbols: sy };
+      });
+      changed++;
+    }
+    return { line: changed ? { ...line, words } : line, changed };
+  }
+
   /** 줄을 띄어쓰기 단위로 나누고 괄호 '(' ')' 에서 한 번 더 나눈 조각 목록.
    *  글자 좌표는 tesseract 가 준 글자별 상자(symbols), 없으면 낱말 폭을 글자 수로 나눈 값. */
   function pieces(line) {
@@ -840,8 +926,16 @@
       for (let k = 0; k < i; k++) { if (pa[k].kind === '(') open0++; else if (pa[k].kind === ')') open0 = Math.max(0, open0 - 1); }
       // 후보: 구간 근처에 있고, 구간 밖 이웃 조각(그대로 둘 조각)과는 자기 폭의 30% 넘게 겹치지 않는 것
       const nb = [pa[i - 1], pa[j]].filter(Boolean);
+      // 원래 결과의 미심쩍은 조각과 글자가 똑같고 자기도 미심쩍은 후보는 이어 붙이기 점수에서 신뢰도를 70까지만 친다 — 같은 틀린 읽기를
+      // 되풀이할 뿐이라 다른 읽기와 다툴 근거가 못 된다(다른 후보가 없으면 그대로 쓰인다: 뒤의 마침표를 붙이는 데 필요)
+      // (실제 목차 10쪽: '폭굉(Detonation)'의 '폭굉'을 한국어+영어·영어만 모두 'Z2'(낱말 신뢰도 14·36)로 읽음. 앞 낱말이 영어라
+      //  같은 언어로 굳은 것인데, 더 넓은 'Z2' 상자가 폭 점수로 한국어만의 '폭굉'(98)을 이겼다)
+      const sameBad = (c) => c.kind === 't' && badPiece(c) && run.some((q) => q.kind === 't' && q.t === c.t &&
+        Math.min(c.x1, q.x1) - Math.max(c.x0, q.x0) >= 0.5 * Math.max(1, Math.min(c.x1 - c.x0, q.x1 - q.x0)));
       const C = cands.filter((c) => c.x0 >= rx0 - 0.8 * H && c.x1 <= rx1 + 0.8 * H &&
-        nb.every((q) => Math.min(c.x1, q.x1) - Math.max(c.x0, q.x0) <= 0.3 * Math.max(1, c.x1 - c.x0)));
+        nb.every((q) => Math.min(c.x1, q.x1) - Math.max(c.x0, q.x0) <= 0.3 * Math.max(1, c.x1 - c.x0)))
+        .map((c) => (sameBad(c) ? { ...c, dc: Math.min(c.conf, 70) } : c));
+      const dpc = (c) => (c.dc !== undefined ? c.dc : c.conf);
       // 조각 f 가 제 결과에서 '(' 바로 뒤에 붙어 있었는가('(Fire') — 그 '('는 아래에서 살린다
       const sibParen = (f) => {
         if (f.kind !== 't') return null;
@@ -853,7 +947,7 @@
       // 왼쪽→오른쪽으로 이어 붙이기(빈틈에 원래 결과의 글자가 없어야 하고 줄 높이 2.5배 안, 겹침은 짧은 쪽 폭의 30% 안)
       const best = C.map(() => null);
       for (let k = 0; k < C.length; k++) {
-        const c = C[k], w = Math.max(1, c.x1 - c.x0), sc = (c.conf - 60) * sw(c);
+        const c = C[k], w = Math.max(1, c.x1 - c.x0), sc = (dpc(c) - 60) * sw(c);
         if (c.x0 <= rx0 + tol && !(c.kind === ')' && !open0) && !(c.kind === '(' && open0)) best[k] = { s: sc, prev: -1, lastT: c.kind === 't' && !/^[.,:;'’"”]$/.test(c.t) ? c : null, open: open0 + (c.kind === '(' || (leadOK && sibParen(c)) ? 1 : 0) };
         // 점수: (신뢰도−60) × 새로 덮는 폭(적어도 제 폭의 25%) — 겹친 조각을 두 번 세지 않게
         for (let m = 0; m < k; m++) {
@@ -883,7 +977,7 @@
           // 조각 사이 틈(줄 높이의 60% 안)도 덮은 것으로 친다(넓게 한 덩어리로 읽은 찌꺼기보다 글자별로 읽은 조각들이 불리하지 않게.
           // 시험: 한국어만 '제'+'1'+'조'(글자 사이 틈 8화소)가 영어만 'AZ' 한 덩어리보다 점수가 낮았음)
           const gp = c.x0 - d.x1;
-          const s2 = best[m].s + (c.conf - 60) * (Math.min(sw(c), Math.max(c.x1 - Math.max(c.x0, d.x1), 0.25 * w)) + (gp > 0 && gp <= 0.6 * H && gapFree(d.x1, c.x0) ? gp : 0)) + (c.src === d.src && c.idx === d.idx + 1 ? 0.5 : 0);
+          const s2 = best[m].s + (dpc(c) - 60) * (Math.min(sw(c), Math.max(c.x1 - Math.max(c.x0, d.x1), 0.25 * w)) + (gp > 0 && gp <= 0.6 * H && gapFree(d.x1, c.x0) ? gp : 0)) + (c.src === d.src && c.idx === d.idx + 1 ? 0.5 : 0);
           if (!best[k] || s2 > best[k].s) best[k] = { s: s2, prev: m, lastT: c.kind === 't' && !loose(c) ? c : lt, open: op + (c.kind === '(' ? 1 : c.kind === ')' ? -1 : 0) };
         }
       }
@@ -898,7 +992,7 @@
       // 맨 끝의 ')' 도 같은 식으로(열린 괄호가 있을 때만)
       // (실제 목차 스캔: 영어만 결과 'EHFire'에서 'Fire'만 골라 '화재저항(타6'의 '('까지 잃고 '화재저항Fire'가 됨)
       const r0 = run[0], rl = run[run.length - 1];
-      if (ch.length && r0.kind === '(' && !ch.some((c) => c.kind === '(') && ch[0].kind === 't' && ch[0].x0 > r0.x0 && !(out.length && out[out.length - 1].kind === '(')) ch.unshift(r0);
+      if (ch.length && r0.kind === '(' && !ch.some((c) => c.kind === '(') && ch[0].kind === 't' && ch[0].x0 > r0.x0 - 0.25 * H && ch[0].x1 > r0.x1 && !(out.length && out[out.length - 1].kind === '(')) ch.unshift(r0);
       if (ch.length && rl.kind === ')' && run.length > 1 && !ch.some((c) => c.kind === ')') && ch[ch.length - 1].kind === 't' && ch[ch.length - 1].x1 < rl.x1 &&
         open0 + ch.filter((c) => c.kind === '(').length > 0) ch.push(rl);
       if (ch.length && leadOK && sibParen(ch[0])) {
@@ -1211,8 +1305,9 @@
   }
 
   function junkLine(l) {
-    const t = Array.from(lineText(l)).filter((ch) => /[0-9A-Za-z가-힣]/.test(ch));
-    return !t.length || (t.length <= 2 && meanConf([l]) < 70);
+    const s = lineText(l), t = Array.from(s).filter((ch) => /[0-9A-Za-z가-힣]/.test(ch));
+    // 홑자모가 섞인 2글자 이하 줄도 찌꺼기(시험: 실제 목차 10쪽 '12 위험장소 …'의 '위험'을 따로 읽은 '0ㅋ', 신뢰도 83)
+    return !t.length || (t.length <= 2 && (meanConf([l]) < 70 || JAMO.test(s)));
   }
 
   /** 띄어쓰기를 반영한 한 줄 텍스트 */
@@ -1284,5 +1379,5 @@
     return count;
   }
 
-  return { FontSet, linesFromBlocks, findVertical, splitColumns, leaderRows, mapLines, insertLeaders, missedRegions, orphanPrefixes, fragmentedRows, dropCovered, insertLine, suspectLatin, mergeKor, mergeReadings, koreanPage, offsetLines, meanConf, baseFn, textHeight, mergeFragments, dropNoise, dropDuplicates, dropSlivers, applySpacing, qualityScore, junkLine, keepPageNumber, lineText, addTextLayer };
+  return { FontSet, linesFromBlocks, findVertical, splitColumns, leaderRows, mapLines, insertLeaders, missedRegions, orphanPrefixes, fragmentedRows, dropCovered, insertLine, suspectLatin, mergeKor, mergeReadings, hangulDisagreements, applyHangulVotes, koreanPage, offsetLines, meanConf, baseFn, textHeight, mergeFragments, dropNoise, dropDuplicates, dropSlivers, applySpacing, qualityScore, junkLine, keepPageNumber, lineText, addTextLayer };
 });

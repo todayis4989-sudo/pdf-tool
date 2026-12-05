@@ -891,21 +891,25 @@ function openFixer(st) {
 
 /** 쪽 그림의 한 영역만 잘라 다시 인식(PSM 은 부르는 쪽에서 정함) → 쪽 좌표의 줄 목록 */
 // margin: 잘라 낸 그림 둘레에 덧댈 흰 여백(px) — 옆 글자를 넣지 않고 작은 조각만 읽을 때 쓴다
-async function rereadRegion(w, src, bb, padX, padY, track, margin = 0) {
+// scale: 잘라 낸 그림을 이 배율로 키우거나 줄여 읽는다(한글 낱말 다수결에서 서로 다른 조건의 읽기를 얻으려고). 좌표는 쪽 좌표로 되돌린다
+async function rereadRegion(w, src, bb, padX, padY, track, margin = 0, scale = 1) {
   const x0 = Math.max(0, Math.floor(bb.x0 - padX)), y0 = Math.max(0, Math.floor(bb.y0 - padY));
   const x1 = Math.min(src.width, Math.ceil(bb.x1 + padX)), y1 = Math.min(src.height, Math.ceil(bb.y1 + padY));
   const cw = Math.max(1, x1 - x0), ch = Math.max(1, y1 - y0), m = Math.max(0, Math.round(margin));
+  const dw = Math.max(1, Math.round(cw * scale)), dh = Math.max(1, Math.round(ch * scale));
   const c = track(document.createElement('canvas'));
-  c.width = cw + 2 * m; c.height = ch + 2 * m;
+  c.width = dw + 2 * m; c.height = dh + 2 * m;
   const cx = c.getContext('2d', { alpha: false });
   cx.fillStyle = '#fff'; cx.fillRect(0, 0, c.width, c.height);
-  cx.drawImage(src, x0, y0, cw, ch, m, m, cw, ch);
+  if (scale !== 1) cx.imageSmoothingQuality = 'high';
+  cx.drawImage(src, x0, y0, cw, ch, m, m, dw, dh);
   const r = await w.recognize(c, {}, { text: true, blocks: true });
   c.width = c.height = 0;
   const ls = L.linesFromBlocks(r.data.blocks);
   L.applySpacing(ls, r.data.text);
   L.dropSlivers(ls);
-  return L.offsetLines(ls.filter((l) => l.words.length), x0 - m, y0 - m);
+  const out = ls.filter((l) => l.words.length);
+  return scale === 1 ? L.offsetLines(out, x0 - m, y0 - m) : L.mapLines(out, (X) => (X - m) / scale + x0, (Y) => (Y - m) / scale + y0);
 }
 
 /**
@@ -955,6 +959,7 @@ function findLeaders(src, dpi) {
 function eraseLeaders(src, chains) {
   const ctx = src.getContext('2d'), saved = [];
   for (const c of chains) {
+    if (c.short) continue; // 짧은 점선(점 4~5개)은 그림을 바꾸지 않는다(preprocess.js findDotLeaders 설명)
     // 점 둘레의 번진 흔적까지 지운다(점 크기의 35%, 최소 2px) — 남으면 '_' 따위로 읽혔다(시험으로 확인)
     const p = Math.max(2, Math.round(0.35 * c.size));
     const x = Math.max(0, c.x0 - p - 1), y = Math.max(0, c.y0 - p - 1);
@@ -1351,6 +1356,33 @@ function startOcr(resume) {
         await step(w.setParameters({ tessedit_pageseg_mode: '3' }));
         if (got) missNote = ` · 빠진 줄 ${got}개 다시 읽어 넣음`;
       }
+      // 큰 제목 줄 다시 읽기: 줄 높이가 그 쪽 보통 줄(중앙값)의 2.2배 이상이고 신뢰도가 85% 미만이면 줄 높이를 약 40화소로
+      // 줄여 한 줄(PSM 7)로 다시 읽는다. 시험: 실제 목차 8·10쪽의 굵은 '차례 Contents'(줄 높이 243·180화소, 보통 줄 63화소)가
+      // '하레'·'해레'로 읽혔는데 40화소로 줄여 읽으면 '차례'. 평균 신뢰도가 10 이상 오르고(60 이상) 글자 수가 30% 넘게 줄지 않을 때만 바꾼다
+      let titleNote = '';
+      {
+        const hs = lines.filter((l) => l.bbox).map((l) => l.bbox.y1 - l.bbox.y0).sort((a, b) => a - b);
+        const mh = hs.length >= 5 ? hs[hs.length >> 1] : 0;
+        const tall = mh ? lines.filter((l) => l.bbox && l.bbox.y1 - l.bbox.y0 >= 2.2 * mh && L.meanConf([l]) < 85).slice(0, 4) : [];
+        if (tall.length) {
+          $('#busySub').textContent = `${i + 1}쪽 · 큰 제목 줄 ${tall.length}개 줄여서 다시 읽기`;
+          const nch = (ls) => ls.reduce((a, x) => a + L.lineText(x).replace(/\s/g, '').length, 0);
+          let got = 0;
+          try {
+            for (const l of tall) {
+              const H = l.bbox.y1 - l.bbox.y0, sc = 40 / H;
+              await step(w.setParameters({ user_defined_dpi: String(Math.round(ocrDpi * sc)), tessedit_pageseg_mode: '7' }));
+              const nl = await step(rereadRegion(w, base, l.bbox, 0.3 * H, 0.2 * H, track, 0, sc));
+              const ok = nl.length === 1 && L.meanConf(nl) >= Math.max(60, L.meanConf([l]) + 10) && nch(nl) >= 0.7 * nch([l]);
+              if (window.__ocrDebug) window.__ocrDebug.push({ page: i + 1, what: `큰제목 "${L.lineText(l)}"(${Math.round(L.meanConf([l]))}) 배율 ${sc.toFixed(2)} → "${nl.map(L.lineText).join(' / ')}"(${Math.round(L.meanConf(nl))}) ${ok ? '바꿈' : '그대로'}`, lines: [] });
+              if (ok) { lines[lines.indexOf(l)] = nl[0]; got++; }
+            }
+          } finally {
+            if (!cancelled) await w.setParameters({ user_defined_dpi: String(Math.round(ocrDpi)), tessedit_pageseg_mode: '3' });
+          }
+          if (got) titleNote = ` · 큰 제목 줄 ${got}개 줄여서 다시 읽음`;
+        }
+      }
       // 다시 읽은 영역이 두 단에 걸쳐 줄이 다시 합쳐졌으면 한 번 더 나눈다
       if (gutter) {
         const sc2 = L.splitColumns(lines, leaders, gutter);
@@ -1392,13 +1424,39 @@ function startOcr(resume) {
             await w.setParameters({ user_defined_dpi: String(Math.round(ocrDpi)), tessedit_pageseg_mode: '3' });
           }
         }
+        const fin = sus.slice();
         sus.forEach((l, s) => {
           if (!alt[s].length) return;
           const r = L.mergeReadings(l, alt[s], korPage);
           if (window.__ocrDebug) window.__ocrDebug.push({ page: i + 1, what: `글자확인 A="${L.lineText(l)}" ` + alt[s].map((x) => `${x.kind}="${L.lineText(x.line)}"`).join(' ') + ` → ${r.changed ? L.lineText(r.line) : '(그대로)'}`, lines: [], raw: JSON.parse(JSON.stringify({ a: l, alts: alt[s], korPage })) });
-          if (r.changed) { lines[lines.indexOf(l)] = r.line; fixedK += r.changed; }
+          if (r.changed) { lines[lines.indexOf(l)] = r.line; fixedK += r.changed; fin[s] = r.line; }
         });
         if (fixedK) korNote = ` · ${fixedK}곳을 한국어만·영어만으로 다시 읽어 고침`;
+        // 한글 낱말 다수결: 같은 자리 한글 낱말을 한국어+영어와 한국어만이 다르게 읽었으면(ocrlayer.js hangulDisagreements 설명)
+        // 그 줄만 배율을 바꿔(글자 줄 높이 약 40화소로) 처음과 같은 '한국어+영어'로 한 번 더 읽어, 셋 중 둘이 같은 쪽으로 정한다.
+        // 세 번째 읽기를 '한국어만'으로 하면 같은 모델의 버릇이 겹쳐 틀린 쪽으로 몰렸다(시험: 사진 스캔 '저수량을' → 한국어만 두 번 모두
+        // '저수량울'). 처음 결과와 같은 설정으로 읽으면 애매할 때 원래대로 남는 쪽으로 기울어, 바꿔서 나빠지는 일이 적다.
+        const vs = sus.map((l, s) => { const kr = alt[s].find((x) => x.kind === 'kor'); return kr ? L.hangulDisagreements(fin[s], kr.line) : []; });
+        if (!cancelled && vs.some((d) => d.length)) {
+          let voted = 0;
+          try {
+            for (let s = 0; s < sus.length; s++) {
+              const l = fin[s];
+              if (!vs[s].length || !l.bbox) continue;
+              const H = l.bbox.y1 - l.bbox.y0, sc = Math.abs(40 / H - 1) < 0.25 ? 1.5 : 40 / H;
+              await step(w.setParameters({ user_defined_dpi: String(Math.round(ocrDpi * sc)), tessedit_pageseg_mode: '7' }));
+              const kl = await step(rereadRegion(w, base, l.bbox, 0.3 * H, 0.2 * H, track, 0, sc));
+              const ov = (k) => k.bbox ? Math.min(k.bbox.y1, l.bbox.y1) - Math.max(k.bbox.y0, l.bbox.y0) : -Infinity;
+              const k2 = kl.reduce((bst, x) => (!bst || ov(x) > ov(bst) ? x : bst), null);
+              const r = L.applyHangulVotes(l, vs[s], k2 && ov(k2) > 0 ? k2 : null);
+              if (window.__ocrDebug) window.__ocrDebug.push({ page: i + 1, what: `한글다수결 ${vs[s].map((d) => `${d.a}(${d.aC})/${d.k}(${d.kC})`).join(',')} 배율 ${sc.toFixed(2)} 셋째="${k2 ? L.lineText(k2) : ''}" → ${r.changed ? L.lineText(r.line) : '(그대로)'}`, lines: [] });
+              if (r.changed) { lines[lines.indexOf(l)] = r.line; voted += r.changed; }
+            }
+          } finally {
+            if (!cancelled) await w.setParameters({ user_defined_dpi: String(Math.round(ocrDpi)), tessedit_pageseg_mode: '3' });
+          }
+          if (voted) korNote += ` · 한글 낱말 ${voted}곳을 한 번 더 읽어 셋 중 둘로 정함`;
+        }
         if (window.__ocrDebug) window.__ocrDebug.push({ page: i + 1, what: `글자 다시 확인 ${sus.length}줄, ${fixedK}곳 고침`, lines: [] });
       }
       { const dd = L.dropDuplicates(lines); lines = dd.lines; nDup += dd.removed; }
@@ -1422,7 +1480,7 @@ function startOcr(resume) {
       const ol = Math.hypot(o1[0] - o0[0], o1[1] - o0[1]);
       const dir = [(o1[0] - o0[0]) / ol, (o1[1] - o0[1]) / ol];
       // 쪽 신뢰도: 세로줄·점선 줄·조각난 줄·빠진 줄을 다시 읽었으면 바뀐 뒤의 낱말 신뢰도 평균, 아니면 tesseract 의 쪽 신뢰도
-      const conf = Math.round(vertNote || colNote || leaderNote || fragNote || numNote || missNote || korNote || dupNote ? L.meanConf(lines) : res.data.confidence || 0);
+      const conf = Math.round(vertNote || colNote || leaderNote || fragNote || numNote || missNote || titleNote || korNote || dupNote ? L.meanConf(lines) : res.data.confidence || 0);
       // 고치기 화면용: 신뢰도 낮은 낱말이 있는 줄은 원본 줄 사진을 잘라 둔다(인식에 쓴 그림에서, 메모리 보호로 최대 MAX_CROPS 줄)
       for (const l of lines) {
         l.origWords = l.words;
@@ -1430,7 +1488,7 @@ function startOcr(resume) {
           if (cropCount < MAX_CROPS) { l.crop = await step(cropLine(base, l)); cropCount++; } else cropSkipped++;
         }
       }
-      badge.title = `인식 해상도 ${Math.round(ocrDpi)} DPI` + (dpiNote ? ` (${dpiNote})` : '') + skewNote + ` · 채택: ${pass} 이미지` + vertNote + colNote + leaderNote + fragNote + numNote + missNote + korNote + dupNote;
+      badge.title = `인식 해상도 ${Math.round(ocrDpi)} DPI` + (dpiNote ? ` (${dpiNote})` : '') + skewNote + ` · 채택: ${pass} 이미지` + vertNote + colNote + leaderNote + fragNote + numNote + missNote + titleNote + korNote + dupNote;
       card.querySelector('.meta').textContent = badge.title; // 휴대폰에서는 title 이 안 보이므로 본문에도 표시
       const pd = { page: i + 1, index: i, lines, toPdf, dir, conf, card, badge, dpi: Math.round(ocrDpi), xf: { scale, rot: rotInfo } };
       renderPageResult(pd);

@@ -247,6 +247,15 @@
     phase(s, true);
   }
 
+  // 휴대폰 「뒤로」: 카드 파일 첫 화면에서도 펼친 Claude 질문 칸 → 검색 결과 순서로 닫는다(앱이 먼저 묻는다)
+  window.__back = function () {
+    var row = document.querySelector('.srow.open');
+    if (row) { var ta = row.querySelector('textarea'); if (ta) ta.blur(); row.classList.remove('open'); return true; }
+    var H = $('home'), hq = $('hq');
+    if (H && !H.hidden && hq && hq.value.trim()) { hq.value = ''; hq.dispatchEvent(new Event('input', { bubbles: true })); hq.blur(); scrollTo(0, 0); return true; }
+    return false;
+  };
+
   window.__cardApp = {
     // 서비스가 보내는 연속 듣기 진행 상황
     ev: function (o) {

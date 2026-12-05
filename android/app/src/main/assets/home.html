@@ -300,7 +300,10 @@ function goto(name,id){try{history.replaceState({q:$('hq').value,y:scrollY},'');
 // ── Claude 질문: 카드 목록 화면과 같은 방식(프로젝트 새 대화 + 질문 복사). 관련 카드를 쪽 찾기용으로 함께 보낸다 ──
 const SR=$('srow'),AQ=$('aq');
 AQ.addEventListener('focus',()=>SR.classList.add('open'));
-AQ.addEventListener('blur',()=>setTimeout(()=>{if(!AQ.value.trim()&&document.activeElement!==AQ)SR.classList.remove('open')},150));
+// 카드 목록 화면과 같이: 질문 칸에서 벗어나면 접힘. 「보내기」를 누를 때는 칸에서 벗어나지 않게
+let at0=0;AQ.addEventListener('focus',()=>clearTimeout(at0));
+AQ.addEventListener('blur',()=>{at0=setTimeout(()=>SR.classList.remove('open'),120)});
+$('ago').addEventListener('pointerdown',e=>e.preventDefault());$('ago').addEventListener('mousedown',e=>e.preventDefault());
 AQ.addEventListener('keydown',e=>{if(e.key==='Enter'&&!e.shiftKey&&!e.isComposing){e.preventDefault();sendQ()}});
 $('ago').onclick=()=>sendQ();
 async function sendQ(){const q=AQ.value.trim();if(!q){AQ.focus();return}
@@ -318,7 +321,7 @@ async function sendQ(){const q=AQ.value.trim();if(!q){AQ.focus();return}
   if(top.length)L.push('앱 카드에서 찾은 관련 카드(쪽 찾기용, 원본 확인 필요):',...top.map(x=>{const o=IX[x[1]],c=o.cards[x[2]];return '- '+o.title+' 「'+c[4].slice(0,60)+'」'+(c[6]?' '+c[6]:'')}),'');
   else L.push('(앱 카드에서 관련 카드를 찾지 못함. 이 프로젝트의 인덱스로 찾아 주세요.)','');
   L.push('이 프로젝트에서 교재 원본 쪽을 확인해서 답해 주세요.');
-  const p=L.join('\n'),ok=A.copyText(p),pid=pf?IX[pf].pid:'';
+  const p=L.join('\n'),ok=A.copyText(p),pid=pf?IX[pf].pid:'';AQ.value='';AQ.blur();
   A.openUrl('https://claude.ai/new?q='+encodeURIComponent(p)+(pid?'&project='+pid:''));
   msg((pid?'「'+IX[pf].title+'」 카드의 Claude 프로젝트에서':'Claude')+' 새 대화를 열었습니다'+(ok?'. 입력칸이 비어 있으면 길게 눌러 붙여넣기 하세요(질문을 복사해 둠)':'')+'.')}
 
@@ -365,6 +368,10 @@ $('ntog').onclick=()=>A.toggle();
 $('nstop').onclick=()=>{A.stop();nowHide()};
 function sync(){let s;try{s=JSON.parse(A.state())}catch(e){return}
   if(s.active&&s.page===HOME){RUN=s.run;PAUSED=!!s.paused;nowShow(s)}else if(!$('np').hidden)nowHide()}
+// 휴대폰 「뒤로」: 펼친 질문 칸 → 검색 결과 순서로 닫는다. 닫을 것이 없으면 false(앱이 나감)
+window.__back=()=>{if(SR.classList.contains('open')){AQ.blur();SR.classList.remove('open');return true}
+  if($('hq').value.trim()||!$('hr').hidden){clearTimeout(ht);$('hq').value='';$('hq').blur();ff='';hsearch();scrollTo(0,0);return true}
+  return false};
 window.__cardApp={
   ev(o){if(o.t==='warn'||o.t==='err'){if(o.msg)msg(o.msg);if(o.t==='err'&&(!o.page||o.page===HOME))nowHide();return}
     if(o.page!==HOME)return;

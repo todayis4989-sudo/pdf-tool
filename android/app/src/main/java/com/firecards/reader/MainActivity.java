@@ -231,10 +231,21 @@ public class MainActivity extends Activity implements ReaderService.Listener {
         }
     }
 
+    /**
+     * 뒤로: 먼저 화면에 닫을 것(펼친 Claude 질문 칸, 검색 결과)이 있는지 묻고, 있으면 그것만 닫는다.
+     * 없으면 이전 화면으로, 맨 처음 화면이면 앱을 나간다.
+     */
     @Override
     public void onBackPressed() {
-        if (web != null && web.canGoBack()) web.goBack();
-        else super.onBackPressed();
+        if (web == null) {
+            super.onBackPressed();
+            return;
+        }
+        web.evaluateJavascript("(function(){try{return !!(window.__back&&window.__back())}catch(e){return false}})()", r -> {
+            if ("true".equals(r)) return;
+            if (web != null && web.canGoBack()) web.goBack();
+            else super.onBackPressed();
+        });
     }
 
     @Override

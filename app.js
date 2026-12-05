@@ -545,15 +545,17 @@ async function keepAwake(on) {
       if (awake.want) awake.lock = l; else l.release().catch(() => {});
     } catch { /* 배터리 절약 모드 등으로 거절될 수 있다 — 인식은 그대로 진행 */ }
     awake.pending = false;
+    if (!$('#busyNote').hidden) showBusyNote(noteExtra); // 실제로 걸렸는지에 맞춰 안내문을 고친다
   } else if (awake.lock) {
     const l = awake.lock; awake.lock = null;
     l.release().catch(() => {});
   }
 }
-let ocrRunning = false, hiddenAt = 0;
+let ocrRunning = false, hiddenAt = 0, noteExtra = '';
 function showBusyNote(extra = '') {
   const n = $('#busyNote');
-  n.textContent = (extra ? extra + ' ' : '') + '인식하는 동안 이 화면을 켜 두세요' + ('wakeLock' in navigator ? '(화면이 저절로 꺼지지 않게 해 두었습니다)' : '') +
+  noteExtra = extra;
+  n.textContent = (extra ? extra + ' ' : '') + '인식하는 동안 이 화면을 켜 두세요' + (awake.lock ? '(화면이 저절로 꺼지지 않게 해 두었습니다)' : '') +
     '. 다른 앱으로 가면 잠시 뒤 멈추고, 돌아오면 이어서 합니다. 끝낸 쪽은 이 기기에 저장되어 앱이 닫혀도 다시 열어 이어서 할 수 있습니다.';
   n.hidden = false;
 }

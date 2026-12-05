@@ -1,10 +1,10 @@
 /* 오프라인 캐시용 서비스 워커 (tools/gen_sw.py 가 생성 — 직접 고치지 말 것) */
-const VERSION = 'e0075046916c';
+const VERSION = 'e6094c11edb9';
 const CACHE = 'pdf-tool-' + VERSION;
 const ASSETS = [["./","6c9970618714febf"],
 [".nojekyll","e3b0c44298fc1c14"],
 ["app.css","70840c4049046787"],
-["app.js","6230768f098a6caf"],
+["app.js","8def61b64035a59a"],
 ["imgpdf.js","a5a4b3be960709ee"],
 ["licenses.html","066b8178b497e223"],
 ["manifest.webmanifest","d32576db3bc4682f"],

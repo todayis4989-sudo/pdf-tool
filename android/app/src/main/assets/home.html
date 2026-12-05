@@ -1,0 +1,98 @@
+<!doctype html>
+<html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>카드 듣기</title>
+<style>
+:root{--bg:#f3f4f6;--surface:#fff;--fg:#1b1f26;--muted:#5d6675;--line:#dfe3e9;--blue:#1f5fd1;--blue-soft:#e6eefc;--red:#c8352b;--ok:#2f7d4f;
+--f:"IBM Plex Sans KR","Apple SD Gothic Neo","Noto Sans KR",sans-serif}
+@media (prefers-color-scheme: dark){:root{--bg:#12151a;--surface:#1b2028;--fg:#e8ebf0;--muted:#9aa3b2;--line:#2c333e;--blue:#7aa8ff;--blue-soft:#1d2a44;--red:#ff8a7d;--ok:#6fcf97;color-scheme:dark}}
+html,body{background:var(--bg);margin:0}
+body{color:var(--fg);font-family:var(--f);font-size:15px;line-height:1.55;word-break:keep-all;overflow-wrap:break-word}
+.wrap{max-width:680px;margin:0 auto;padding:18px 16px 40px}
+h1{font-size:24px;margin:4px 0 2px;letter-spacing:-.01em}
+.sub{color:var(--muted);font-size:13px;margin:0 0 16px}
+h2{font-size:13px;color:var(--muted);margin:22px 0 8px;font-weight:700}
+.btn{font:inherit;font-size:14px;border:1px solid var(--line);background:var(--surface);color:var(--fg);border-radius:12px;padding:10px 14px;cursor:pointer;min-height:44px}
+.btn.pri{background:var(--blue);border-color:var(--blue);color:#fff;font-weight:700;width:100%}
+.btn.sm{font-size:13px;min-height:36px;padding:6px 12px;border-radius:10px}
+.list{display:grid;gap:8px}
+.card{display:flex;align-items:center;gap:10px;background:var(--surface);border:1px solid var(--line);border-left:4px solid var(--blue);border-radius:10px;padding:12px 12px 12px 14px}
+.card .tx{flex:1;min-width:0;cursor:pointer}
+.card .t{font-weight:700;font-size:16px}
+.card .m{font-size:12px;color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.card .del{flex:none;border:0;background:none;color:var(--muted);font-size:13px;padding:8px;cursor:pointer}
+.empty{color:var(--muted);text-align:center;padding:26px 8px;border:1px dashed var(--line);border-radius:12px;font-size:14px}
+.row{display:flex;align-items:center;gap:10px;background:var(--surface);border:1px solid var(--line);border-radius:10px;padding:10px 12px;margin-bottom:8px}
+.row .tx{flex:1;min-width:0;font-size:14px}
+.row .tx small{display:block;color:var(--muted);font-size:12px}
+.st{font-weight:700}.st.ok{color:var(--ok)}.st.no{color:var(--red)}
+#msg{position:fixed;left:50%;bottom:20px;transform:translateX(-50%);max-width:min(92vw,520px);background:var(--fg);color:var(--bg);border-radius:12px;padding:10px 14px;font-size:14px;box-shadow:0 4px 16px rgba(0,0,0,.25)}
+#msg[hidden]{display:none}
+.help{font-size:13px;color:var(--muted);margin:8px 2px 0}
+.foot{color:var(--muted);font-size:12px;text-align:center;margin-top:28px}
+</style></head><body>
+<div class="wrap">
+  <h1>카드 듣기</h1>
+  <p class="sub">단답·공식 카드를 화면을 꺼도 이어서 읽어 줍니다.</p>
+
+  <button class="btn pri" id="imp" type="button">＋ 카드 파일 가져오기</button>
+  <p class="help">드라이브나 휴대폰에 있는 카드 HTML 파일을 고르세요(여러 개 가능). 이름이 같은 파일을 다시 가져오면 새 파일로 바뀌고, 외움 기록은 그대로 남습니다.</p>
+
+  <h2>내 카드</h2>
+  <div class="list" id="list"></div>
+
+  <h2>점검</h2>
+  <div class="row"><div class="tx">한국어 음성 <small id="vh">확인 중…</small></div><span class="st" id="vs"></span><button class="btn sm" id="vset" type="button">음성 설정</button></div>
+  <div class="row"><div class="tx">배터리 최적화 제외 <small>화면을 끈 채 오래 들을 때 끊기지 않게 합니다(권장).</small></div><span class="st" id="bs"></span><button class="btn sm" id="bset" type="button" hidden>제외하기</button></div>
+
+  <h2>외움 기록</h2>
+  <div class="row"><div class="tx">백업·복원 <small>외움 체크·듣기 설정·읽던 위치를 파일로 저장하거나 되돌립니다. 앱을 지웠다 다시 깔 때 쓰세요.</small></div></div>
+  <div style="display:flex;gap:8px"><button class="btn sm" id="bk" type="button">백업 파일 저장</button><button class="btn sm" id="rs" type="button">백업에서 복원</button></div>
+
+  <p class="foot" id="ver"></p>
+</div>
+<div id="msg" hidden></div>
+<script>
+(function(){
+const A=window.CardApp,$=id=>document.getElementById(id);
+const esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+let mt=0;const msg=t=>{const m=$('msg');m.textContent=t;m.hidden=false;clearTimeout(mt);mt=setTimeout(()=>m.hidden=true,3500)};
+const size=n=>n>1048576?(n/1048576).toFixed(1)+'MB':Math.max(1,Math.round(n/1024))+'KB';
+const day=t=>{const d=new Date(t);return (d.getMonth()+1)+'/'+d.getDate()+' '+String(d.getHours()).padStart(2,'0')+':'+String(d.getMinutes()).padStart(2,'0')};
+function render(){
+  const L=$('list');let a=[];try{a=JSON.parse(A.listCards())}catch(e){}
+  if(!a.length){L.innerHTML='<div class="empty">아직 가져온 카드가 없습니다.<br>위의 「카드 파일 가져오기」를 누르세요.</div>';return}
+  L.innerHTML=a.map(c=>`<div class="card"><div class="tx" data-n="${esc(c.name)}"><div class="t">${esc(c.title)}</div><div class="m">${esc(c.name)} · ${size(c.size)} · ${day(c.time)} 가져옴</div></div><button class="del" data-n="${esc(c.name)}" data-t="${esc(c.title)}" type="button">지우기</button></div>`).join('');
+}
+$('list').addEventListener('click',e=>{
+  const d=e.target.closest('.del');
+  if(d){if(confirm('「'+d.dataset.t+'」 파일을 앱에서 지울까요?\n(외움 기록은 남습니다)')){A.deleteCard(d.dataset.n);render();msg('지웠습니다.')}return}
+  const t=e.target.closest('.tx[data-n]');if(t)location.href='/cards/'+encodeURIComponent(t.dataset.n);
+});
+$('imp').onclick=()=>A.importCards();
+$('vset').onclick=()=>A.openVoiceSettings();
+$('bset').onclick=()=>A.askBattery();
+function battery(){const ok=A.batteryOk();$('bs').textContent=ok?'제외됨':'';$('bs').className='st'+(ok?' ok':'');$('bset').hidden=ok}
+// 외움 기록 = 이 앱 안 카드들이 쓰는 저장값(localStorage) 전체
+$('bk').onclick=()=>{const o={};for(let i=0;i<localStorage.length;i++){const k=localStorage.key(i);o[k]=localStorage.getItem(k)}
+  A.saveBackup(JSON.stringify({app:'cards',saved:new Date().toISOString(),data:o}))};
+$('rs').onclick=()=>A.loadBackup();
+window.home={
+  refresh(){render();battery()},
+  busy(t){msg(t)},
+  msg(t){msg(t)},
+  imported(r){render();if(!r)return;const ok=r.ok||[],bad=r.bad||[];
+    msg((ok.length?ok.length+'개 가져옴':'')+(ok.length&&bad.length?', ':'')+(bad.length?bad.length+'개는 카드 HTML이 아니라 건너뜀':''))},
+  restore(text){let j;try{j=JSON.parse(text)}catch(e){msg('백업 파일을 읽지 못했습니다.');return}
+    const d=j&&j.data;if(!d||typeof d!=='object'){msg('카드 듣기 백업 파일이 아닙니다.');return}
+    const n=Object.keys(d).length;if(!confirm('백업의 기록 '+n+'개로 덮어쓸까요?'))return;
+    Object.keys(d).forEach(k=>{try{localStorage.setItem(k,String(d[k]))}catch(e){}});msg('복원했습니다('+n+'개).')},
+  voice(r,eng){const s=$('vs'),h=$('vh');
+    if(r==='ok'){s.textContent='준비됨';s.className='st ok';h.textContent='음성 엔진: '+(eng||'기본')}
+    else if(r==='nokorean'){s.textContent='없음';s.className='st no';h.textContent='「음성 설정」에서 한국어 음성 데이터를 설치하세요.'}
+    else{s.textContent='없음';s.className='st no';h.textContent='음성 엔진이 없습니다. Google 음성 인식 및 합성 앱을 설치하세요.'}}
+};
+$('ver').textContent='카드 듣기 '+(A.version()||'');
+render();battery();A.checkVoice();
+})();
+</script>
+</body></html>

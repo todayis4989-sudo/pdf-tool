@@ -1,0 +1,481 @@
+package com.firecards.reader;
+
+import android.Manifest;
+import android.app.Activity;
+import android.content.ActivityNotFoundException;
+import android.content.Intent;
+import android.content.pm.PackageManager;
+import android.graphics.Insets;
+import android.net.Uri;
+import android.os.Build;
+import android.os.Bundle;
+import android.os.PowerManager;
+import android.provider.Settings;
+import android.speech.tts.TextToSpeech;
+import android.view.WindowInsets;
+import android.webkit.JavascriptInterface;
+import android.webkit.RenderProcessGoneDetail;
+import android.webkit.WebChromeClient;
+import android.webkit.WebResourceRequest;
+import android.webkit.WebResourceResponse;
+import android.webkit.WebSettings;
+import android.webkit.WebView;
+import android.webkit.WebViewClient;
+import android.widget.FrameLayout;
+import android.widget.Toast;
+
+import org.json.JSONObject;
+
+import java.io.ByteArrayInputStream;
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.nio.charset.StandardCharsets;
+import java.text.SimpleDateFormat;
+import java.util.Date;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+
+/**
+ * 카드 HTML 을 그대로 띄우는 화면. 카드 파일은 앱 안에 복사해 두고 로컬 주소로 연다.
+ * 카드를 열 때 bridge.js 를 맨 앞에 끼워 넣어, 연속 듣기를 ReaderService(화면이 꺼져도 도는 읽기)로 넘긴다.
+ */
+public class MainActivity extends Activity implements ReaderService.Listener {
+
+    static final String HOST = "appassets.androidplatform.net";
+    static final String BASE = "https://" + HOST;
+
+    private static final int REQ_IMPORT = 101, REQ_BACKUP_SAVE = 102, REQ_BACKUP_LOAD = 103;
+
+    private FrameLayout root;
+    private WebView web;
+    private Bridge bridge;
+    private CardStore store;
+    private byte[] bridgeJs;
+    private final ExecutorService io = Executors.newSingleThreadExecutor();
+    private String pendingBackup;
+
+    @Override
+    protected void onCreate(Bundle saved) {
+        super.onCreate(saved);
+        store = new CardStore(this);
+        root = new FrameLayout(this);
+        setContentView(root);
+        if (Build.VERSION.SDK_INT >= 35) {
+            // 안드로이드 15 는 화면 끝까지 그리므로 상태 표시줄·내비게이션 바만큼 띄운다
+            root.setOnApplyWindowInsetsListener((v, in) -> {
+                Insets b = in.getInsets(WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout());
+                Insets ime = in.getInsets(WindowInsets.Type.ime());
+                v.setPadding(b.left, b.top, b.right, Math.max(b.bottom, ime.bottom));
+                return WindowInsets.CONSUMED;
+            });
+        }
+        try (InputStream in = getAssets().open("bridge.js")) {
+            bridgeJs = readAll(in);
+        } catch (IOException e) {
+            bridgeJs = new byte[0];
+        }
+        ReaderService.listener = this;
+        createWeb();
+        String playing = ReaderService.activePage();
+        web.loadUrl(BASE + (playing != null ? playing : "/home.html"));
+        askNotificationPermission();
+    }
+
+    private void createWeb() {
+        web = new WebView(this);
+        bridge = new Bridge();
+        WebSettings s = web.getSettings();
+        s.setJavaScriptEnabled(true);
+        s.setDomStorageEnabled(true);
+        s.setAllowFileAccess(false);
+        s.setAllowContentAccess(false);
+        s.setMediaPlaybackRequiresUserGesture(false);
+        web.addJavascriptInterface(bridge, "CardApp");
+        web.setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_IMPORTANT, false);
+        web.setWebChromeClient(new WebChromeClient());
+        web.setWebViewClient(new WebViewClient() {
+            @Override
+            public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest req) {
+                Uri u = req.getUrl();
+                if (!HOST.equals(u.getHost())) return null; // 글꼴 등 인터넷 자료는 그대로
+                return serve(u.getPath());
+            }
+
+            @Override
+            public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest req) {
+                Uri u = req.getUrl();
+                if (HOST.equals(u.getHost())) return false;
+                // 드라이브 쪽 링크 등은 바깥 앱(브라우저·드라이브)으로 연다
+                try {
+                    startActivity(new Intent(Intent.ACTION_VIEW, u));
+                } catch (ActivityNotFoundException e) {
+                    toast("열 수 있는 앱이 없습니다.");
+                }
+                return true;
+            }
+
+            @Override
+            public boolean onRenderProcessGone(WebView view, RenderProcessGoneDetail detail) {
+                // 메모리 부족 등으로 화면 엔진이 끝나도 앱은 살리고 다시 띄운다(읽기는 서비스에서 계속된다)
+                String url = view.getUrl();
+                bridge.dead = true;
+                root.removeView(view);
+                view.destroy();
+                createWeb();
+                web.loadUrl(url != null ? url : BASE + "/home.html");
+                return true;
+            }
+        });
+        root.removeAllViews();
+        root.addView(web, new FrameLayout.LayoutParams(-1, -1));
+    }
+
+    private WebResourceResponse serve(String path) {
+        if (path == null) return notFound();
+        try {
+            if (path.equals("/home.html")) {
+                return resp("text/html", getAssets().open("home.html"));
+            }
+            if (path.startsWith("/cards/")) {
+                String name = path.substring("/cards/".length());
+                InputStream in = store.openWithInjection(name, bridgeJs);
+                if (in == null) return notFound();
+                return resp("text/html", in);
+            }
+        } catch (IOException e) {
+            return notFound();
+        }
+        return notFound();
+    }
+
+    private static WebResourceResponse resp(String mime, InputStream in) {
+        WebResourceResponse r = new WebResourceResponse(mime, "utf-8", in);
+        Map<String, String> h = new HashMap<>();
+        h.put("Cache-Control", "no-store");
+        r.setResponseHeaders(h);
+        return r;
+    }
+
+    private static WebResourceResponse notFound() {
+        WebResourceResponse r = new WebResourceResponse("text/html", "utf-8",
+                new ByteArrayInputStream("<meta charset=utf-8><p style='font:16px sans-serif;padding:20px'>파일을 찾을 수 없습니다. <a href='/home.html'>처음으로</a>".getBytes(StandardCharsets.UTF_8)));
+        r.setStatusCodeAndReasonPhrase(404, "Not Found");
+        return r;
+    }
+
+    // ───────────── 서비스 → 화면 ─────────────
+
+    @Override
+    public void onReaderEvent(String json) {
+        js("window.__cardApp&&__cardApp.ev(" + json + ")");
+    }
+
+    @Override
+    public void onSingleEvent(String id, String type) {
+        js("window.__cardApp&&__cardApp.u(" + JSONObject.quote(id) + "," + JSONObject.quote(type) + ")");
+    }
+
+    private void js(String code) {
+        runOnUiThread(() -> {
+            if (web != null) web.evaluateJavascript(code, null);
+        });
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        ReaderService.listener = this;
+        js("window.__cardApp&&__cardApp.sync();window.home&&home.refresh&&home.refresh()");
+    }
+
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        // 알림을 눌러 돌아왔는데 다른 화면이면 읽는 중인 카드 파일을 연다
+        String p = ReaderService.activePage();
+        if (p != null && web != null) {
+            String cur = web.getUrl();
+            if (cur == null || !Uri.parse(cur).getPath().equals(Uri.parse(BASE + p).getPath())) {
+                web.loadUrl(BASE + p);
+            }
+        }
+    }
+
+    @Override
+    public void onBackPressed() {
+        if (web != null && web.canGoBack()) web.goBack();
+        else super.onBackPressed();
+    }
+
+    @Override
+    protected void onDestroy() {
+        if (ReaderService.listener == this) ReaderService.listener = null;
+        if (bridge != null) bridge.dead = true; // 화면이 없어지며 생기는 '멈춤' 호출은 무시한다
+        if (web != null) {
+            root.removeView(web);
+            web.destroy();
+            web = null;
+        }
+        io.shutdown();
+        super.onDestroy();
+    }
+
+    // ───────────── 파일 가져오기·백업 ─────────────
+
+    @Override
+    protected void onActivityResult(int req, int res, Intent data) {
+        super.onActivityResult(req, res, data);
+        if (res != RESULT_OK || data == null) {
+            if (req == REQ_IMPORT) js("window.home&&home.imported(null)");
+            return;
+        }
+        if (req == REQ_IMPORT) {
+            final List<Uri> uris = new java.util.ArrayList<>();
+            if (data.getClipData() != null) {
+                for (int i = 0; i < data.getClipData().getItemCount(); i++) uris.add(data.getClipData().getItemAt(i).getUri());
+            } else if (data.getData() != null) {
+                uris.add(data.getData());
+            }
+            js("window.home&&home.busy(" + JSONObject.quote("가져오는 중… (" + uris.size() + "개)") + ")");
+            io.execute(() -> {
+                String result = store.importAll(uris);
+                js("window.home&&home.imported(" + result + ")");
+            });
+        } else if (req == REQ_BACKUP_SAVE) {
+            final Uri u = data.getData();
+            final String text = pendingBackup;
+            pendingBackup = null;
+            io.execute(() -> {
+                boolean ok = false;
+                try (OutputStream out = getContentResolver().openOutputStream(u, "wt")) {
+                    if (out != null && text != null) {
+                        out.write(text.getBytes(StandardCharsets.UTF_8));
+                        ok = true;
+                    }
+                } catch (IOException | RuntimeException ignored) {
+                }
+                js("window.home&&home.msg(" + JSONObject.quote(ok ? "기록을 저장했습니다." : "저장하지 못했습니다.") + ")");
+            });
+        } else if (req == REQ_BACKUP_LOAD) {
+            final Uri u = data.getData();
+            io.execute(() -> {
+                String text = null;
+                try (InputStream in = getContentResolver().openInputStream(u)) {
+                    if (in != null) text = new String(readAll(in), StandardCharsets.UTF_8);
+                } catch (IOException | RuntimeException ignored) {
+                }
+                js("window.home&&home.restore(" + JSONObject.quote(text == null ? "" : text) + ")");
+            });
+        }
+    }
+
+    static byte[] readAll(InputStream in) throws IOException {
+        java.io.ByteArrayOutputStream b = new java.io.ByteArrayOutputStream();
+        byte[] buf = new byte[65536];
+        int n;
+        while ((n = in.read(buf)) > 0) b.write(buf, 0, n);
+        return b.toByteArray();
+    }
+
+    private void toast(String s) {
+        runOnUiThread(() -> Toast.makeText(this, s, Toast.LENGTH_SHORT).show());
+    }
+
+    private void askNotificationPermission() {
+        if (Build.VERSION.SDK_INT >= 33
+                && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS}, 1);
+        }
+    }
+
+    private void startSvc(String action) {
+        Intent i = new Intent(this, ReaderService.class).setAction(action);
+        try {
+            if (ReaderService.ACT_PLAY.equals(action)) startForegroundService(i);
+            else startService(i);
+        } catch (RuntimeException e) {
+            toast("읽기를 시작하지 못했습니다: " + e.getClass().getSimpleName());
+        }
+    }
+
+    /** 웹 화면에서 부르는 함수들. JS 스레드에서 불리므로 화면 일은 UI 스레드로 넘긴다. */
+    final class Bridge {
+        volatile boolean dead;
+
+        // ── 카드 화면(bridge.js) ──
+        @JavascriptInterface
+        public void play(String json) {
+            if (dead) return;
+            ReaderService.pendingPlay = json;
+            runOnUiThread(() -> startSvc(ReaderService.ACT_PLAY));
+        }
+
+        @JavascriptInterface
+        public void speakOne(String id, String text, float rate) {
+            if (dead) return;
+            runOnUiThread(() -> {
+                ReaderService s = ReaderService.get();
+                if (s != null) {
+                    s.whenReady(() -> s.speakSingle(id, text, rate));
+                    return;
+                }
+                ReaderService.pendingSingleId = id;
+                ReaderService.pendingSingleText = text;
+                ReaderService.pendingRate = rate;
+                startSvc(ReaderService.ACT_SINGLE);
+            });
+        }
+
+        // 멈춤·속도·일시정지는 이미 떠 있는 서비스를 바로 부른다(화면이 꺼진 뒤 서비스 시작 제한에 걸리지 않게)
+        @JavascriptInterface
+        public void stop() {
+            if (dead) return;
+            runOnUiThread(() -> {
+                ReaderService s = ReaderService.get();
+                if (s != null) s.stopAll(false);
+            });
+        }
+
+        @JavascriptInterface
+        public void setRate(float rate) {
+            if (dead) return;
+            runOnUiThread(() -> {
+                ReaderService s = ReaderService.get();
+                if (s != null) s.setRate(rate);
+            });
+        }
+
+        @JavascriptInterface
+        public void toggle() {
+            if (dead) return;
+            runOnUiThread(() -> {
+                ReaderService s = ReaderService.get();
+                if (s != null) s.toggle();
+            });
+        }
+
+        @JavascriptInterface
+        public String state() {
+            return ReaderService.stateJson();
+        }
+
+        // ── 처음 화면(home.html) ──
+        @JavascriptInterface
+        public String listCards() {
+            return store.list();
+        }
+
+        @JavascriptInterface
+        public void importCards() {
+            runOnUiThread(() -> {
+                Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT)
+                        .addCategory(Intent.CATEGORY_OPENABLE)
+                        .setType("*/*")
+                        .putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true);
+                try {
+                    startActivityForResult(i, REQ_IMPORT);
+                } catch (ActivityNotFoundException e) {
+                    toast("파일 선택 창을 열 수 없습니다.");
+                }
+            });
+        }
+
+        @JavascriptInterface
+        public boolean deleteCard(String name) {
+            return store.delete(name);
+        }
+
+        @JavascriptInterface
+        public void saveBackup(String json) {
+            pendingBackup = json;
+            runOnUiThread(() -> {
+                String day = new SimpleDateFormat("yyyyMMdd", Locale.KOREA).format(new Date());
+                Intent i = new Intent(Intent.ACTION_CREATE_DOCUMENT)
+                        .addCategory(Intent.CATEGORY_OPENABLE)
+                        .setType("application/json")
+                        .putExtra(Intent.EXTRA_TITLE, "카드기록_" + day + ".json");
+                try {
+                    startActivityForResult(i, REQ_BACKUP_SAVE);
+                } catch (ActivityNotFoundException e) {
+                    toast("저장 창을 열 수 없습니다.");
+                }
+            });
+        }
+
+        @JavascriptInterface
+        public void loadBackup() {
+            runOnUiThread(() -> {
+                Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT)
+                        .addCategory(Intent.CATEGORY_OPENABLE)
+                        .setType("*/*");
+                try {
+                    startActivityForResult(i, REQ_BACKUP_LOAD);
+                } catch (ActivityNotFoundException e) {
+                    toast("파일 선택 창을 열 수 없습니다.");
+                }
+            });
+        }
+
+        @JavascriptInterface
+        public void checkVoice() {
+            runOnUiThread(() -> {
+                final TextToSpeech[] t = new TextToSpeech[1];
+                t[0] = new TextToSpeech(MainActivity.this, status -> {
+                    String r;
+                    if (status != TextToSpeech.SUCCESS) {
+                        r = "none";
+                    } else {
+                        int a = t[0].isLanguageAvailable(Locale.KOREAN);
+                        r = a >= TextToSpeech.LANG_AVAILABLE ? "ok" : "nokorean";
+                    }
+                    String eng = status == TextToSpeech.SUCCESS ? t[0].getDefaultEngine() : "";
+                    t[0].shutdown();
+                    js("window.home&&home.voice(" + JSONObject.quote(r) + "," + JSONObject.quote(eng == null ? "" : eng) + ")");
+                });
+            });
+        }
+
+        @JavascriptInterface
+        public void openVoiceSettings() {
+            runOnUiThread(() -> {
+                try {
+                    startActivity(new Intent("com.android.settings.TTS_SETTINGS"));
+                } catch (ActivityNotFoundException e) {
+                    startActivity(new Intent(Settings.ACTION_SETTINGS));
+                }
+            });
+        }
+
+        @JavascriptInterface
+        public boolean batteryOk() {
+            PowerManager pm = (PowerManager) getSystemService(POWER_SERVICE);
+            return pm.isIgnoringBatteryOptimizations(getPackageName());
+        }
+
+        @JavascriptInterface
+        public void askBattery() {
+            runOnUiThread(() -> {
+                try {
+                    startActivity(new Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
+                            Uri.parse("package:" + getPackageName())));
+                } catch (ActivityNotFoundException e) {
+                    startActivity(new Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS));
+                }
+            });
+        }
+
+        @JavascriptInterface
+        public String version() {
+            try {
+                return getPackageManager().getPackageInfo(getPackageName(), 0).versionName;
+            } catch (PackageManager.NameNotFoundException e) {
+                return "";
+            }
+        }
+    }
+}

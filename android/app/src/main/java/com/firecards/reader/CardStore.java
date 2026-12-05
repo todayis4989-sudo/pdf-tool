@@ -31,12 +31,16 @@ import java.util.regex.Pattern;
 final class CardStore {
     private static final Pattern TITLE = Pattern.compile("<title>([^<]*)</title>", Pattern.CASE_INSENSITIVE);
     private static final Pattern HEAD = Pattern.compile("<head(\\s[^>]*)?>", Pattern.CASE_INSENSITIVE);
+    private static final Pattern BRAND = Pattern.compile(
+            "<div class=\"mk\"><img src=\"data:image/(jpeg|png|webp);base64,([A-Za-z0-9+/=]+)\"");
     private final Context ctx;
     private final File dir;
+    private final android.content.SharedPreferences cache;
 
     CardStore(Context ctx) {
         this.ctx = ctx;
         dir = new File(ctx.getFilesDir(), "cards");
+        cache = ctx.getSharedPreferences("card_counts", Context.MODE_PRIVATE);
         //noinspection ResultOfMethodCallIgnored
         dir.mkdirs();
     }
@@ -59,7 +63,8 @@ final class CardStore {
                             .put("name", f.getName())
                             .put("title", titleOf(f))
                             .put("size", f.length())
-                            .put("time", f.lastModified()));
+                            .put("time", f.lastModified())
+                            .put("count", countCached(f)));
                 } catch (JSONException ignored) {
                 }
             }
@@ -82,6 +87,90 @@ final class CardStore {
             if (!t.isEmpty()) return t;
         }
         return f.getName().replaceAll("\\.html?$", "");
+    }
+
+    /** 카드 수(const D=[[…]] 의 항목 수). 파일 크기·시각이 같으면 저장해 둔 값을 쓴다. */
+    private int countCached(File f) {
+        String key = f.getName(), sig = f.length() + ":" + f.lastModified();
+        String v = cache.getString(key, null);
+        if (v != null && v.startsWith(sig + "=")) {
+            try {
+                return Integer.parseInt(v.substring(sig.length() + 1));
+            } catch (NumberFormatException ignored) {
+            }
+        }
+        int n = countCards(f);
+        cache.edit().putString(key, sig + "=" + n).apply();
+        return n;
+    }
+
+    /** 바이트 단위로 훑어 const D=[[ 의 맨 바깥 항목 수를 센다(따옴표 안 글자·이스케이프는 건너뜀). */
+    static int countCards(File f) {
+        byte[] key = "const D=[[".getBytes(StandardCharsets.US_ASCII);
+        try (InputStream in = new BufferedInputStream(new FileInputStream(f), 1 << 16)) {
+            int m = 0, c;
+            while ((c = in.read()) >= 0) {
+                if (c == key[m]) {
+                    if (++m == key.length) break;
+                } else {
+                    m = c == key[0] ? 1 : 0;
+                }
+            }
+            if (m != key.length) return 0;
+            int depth = 2, n = 1; // 바깥 [ 와 첫 항목 [ 를 이미 읽음
+            boolean q = false, esc = false;
+            while ((c = in.read()) >= 0) {
+                if (q) {
+                    if (esc) esc = false;
+                    else if (c == '\\') esc = true;
+                    else if (c == '"') q = false;
+                    continue;
+                }
+                if (c == '"') q = true;
+                else if (c == '[') depth++;
+                else if (c == ']') {
+                    if (--depth == 0) return n;
+                } else if (c == ',' && depth == 1) n++;
+            }
+        } catch (IOException ignored) {
+        }
+        return 0;
+    }
+
+    /** 카드 파일 앞부분의 꼬북이 그림(made by 표시)을 꺼내 앱 안에 저장한다. 그림은 앱에 넣지 않고 사용자의 카드 파일에서만 가져온다. */
+    File brand() {
+        File out = new File(ctx.getFilesDir(), "brand.img");
+        if (out.isFile() && out.length() > 0) return out;
+        File[] fs = dir.listFiles();
+        if (fs == null) return null;
+        for (File f : fs) {
+            if (!f.isFile() || f.getName().startsWith(".")) continue;
+            if (extractBrand(f, out)) return out;
+        }
+        return null;
+    }
+
+    void refreshBrand(String name) {
+        File f = file(name);
+        if (f != null) extractBrand(f, new File(ctx.getFilesDir(), "brand.img"));
+    }
+
+    private static boolean extractBrand(File f, File out) {
+        byte[] b = new byte[1 << 20];
+        int n = 0, r;
+        try (InputStream in = new FileInputStream(f)) {
+            while (n < b.length && (r = in.read(b, n, b.length - n)) > 0) n += r;
+        } catch (IOException e) {
+            return false;
+        }
+        Matcher m = BRAND.matcher(new String(b, 0, n, StandardCharsets.ISO_8859_1));
+        if (!m.find()) return false;
+        try (OutputStream o = new FileOutputStream(out)) {
+            o.write(android.util.Base64.decode(m.group(2), android.util.Base64.DEFAULT));
+            return true;
+        } catch (IOException | IllegalArgumentException e) {
+            return false;
+        }
     }
 
     boolean delete(String name) {
@@ -119,7 +208,10 @@ final class CardStore {
         for (Uri u : uris) {
             String name = displayName(cr, u);
             try {
-                if (importOne(cr, u, name)) ok.put(name);
+                if (importOne(cr, u, name)) {
+                    ok.put(name);
+                    refreshBrand(name); // 새로 가져온 카드의 그림으로 바꾼다
+                }
                 else bad.put(name);
             } catch (IOException | RuntimeException e) {
                 bad.put(name);

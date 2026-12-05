@@ -1,78 +1,135 @@
 <!doctype html>
 <html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>카드 듣기</title>
+<title>통합카드</title>
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+KR:wght@400;500;700&family=JetBrains+Mono:wght@500;700&display=swap">
 <style>
-:root{--bg:#f3f4f6;--surface:#fff;--fg:#1b1f26;--muted:#5d6675;--line:#dfe3e9;--blue:#1f5fd1;--blue-soft:#e6eefc;--red:#c8352b;--ok:#2f7d4f;
---f:"IBM Plex Sans KR","Apple SD Gothic Neo","Noto Sans KR",sans-serif}
-@media (prefers-color-scheme: dark){:root{--bg:#12151a;--surface:#1b2028;--fg:#e8ebf0;--muted:#9aa3b2;--line:#2c333e;--blue:#7aa8ff;--blue-soft:#1d2a44;--red:#ff8a7d;--ok:#6fcf97;color-scheme:dark}}
+/* 카드 파일의 목록 화면(전단원 모체 화면)과 같은 모양·색 */
+:root{--bg:#f3f4f6;--surface:#fff;--fg:#1b1f26;--muted:#5d6675;--line:#dfe3e9;--blue:#1f5fd1;--red:#c8352b;--ok:#2f7d4f;
+--c2:#0f7a6c;--c3:#a35a00;--c4:#7a3fb0;--c5:#2f7d4f;
+--f-body:"IBM Plex Sans KR","Apple SD Gothic Neo","Noto Sans KR",sans-serif;--f-mono:"JetBrains Mono",ui-monospace,monospace}
+@media (prefers-color-scheme: dark){:root:not([data-theme="light"]){--bg:#12151a;--surface:#1b2028;--fg:#e8ebf0;--muted:#9aa3b2;--line:#2c333e;--blue:#7aa8ff;--red:#ff8a7d;--ok:#6fcf97;--c2:#5fd0bd;--c3:#f0b45e;--c4:#c39af0;--c5:#6fcf97;color-scheme:dark}}
+:root[data-theme="dark"]{--bg:#12151a;--surface:#1b2028;--fg:#e8ebf0;--muted:#9aa3b2;--line:#2c333e;--blue:#7aa8ff;--red:#ff8a7d;--ok:#6fcf97;--c2:#5fd0bd;--c3:#f0b45e;--c4:#c39af0;--c5:#6fcf97;color-scheme:dark}
 html,body{background:var(--bg);margin:0}
-body{color:var(--fg);font-family:var(--f);font-size:15px;line-height:1.55;word-break:keep-all;overflow-wrap:break-word}
-.wrap{max-width:680px;margin:0 auto;padding:18px 16px 40px}
-h1{font-size:24px;margin:4px 0 2px;letter-spacing:-.01em}
-.sub{color:var(--muted);font-size:13px;margin:0 0 16px}
-h2{font-size:13px;color:var(--muted);margin:22px 0 8px;font-weight:700}
-.btn{font:inherit;font-size:14px;border:1px solid var(--line);background:var(--surface);color:var(--fg);border-radius:12px;padding:10px 14px;cursor:pointer;min-height:44px}
-.btn.pri{background:var(--blue);border-color:var(--blue);color:#fff;font-weight:700;width:100%}
-.btn.sm{font-size:13px;min-height:36px;padding:6px 12px;border-radius:10px}
-.list{display:grid;gap:8px}
-.card{display:flex;align-items:center;gap:10px;background:var(--surface);border:1px solid var(--line);border-left:4px solid var(--blue);border-radius:10px;padding:12px 12px 12px 14px}
-.card .tx{flex:1;min-width:0;cursor:pointer}
-.card .t{font-weight:700;font-size:16px}
-.card .m{font-size:12px;color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.card .del{flex:none;border:0;background:none;color:var(--muted);font-size:13px;padding:8px;cursor:pointer}
+body{color:var(--fg);font-family:var(--f-body);font-size:15px;line-height:1.6;word-break:keep-all;overflow-wrap:break-word}
+.wrap{max-width:680px;margin:0 auto;padding:16px 16px 40px}
+.top{display:flex;gap:12px;align-items:center;margin-bottom:6px}.top .tx{flex:1;min-width:0}
+h1{font-size:26px;margin:0 0 2px;letter-spacing:-.01em;text-wrap:balance}
+.sub{color:var(--muted);font-size:13px;margin:2px 0 0}
+.mk{flex:none;width:118px;margin-top:2px}
+.mk img{display:block;width:118px;height:106px;object-fit:cover;border-radius:12px;border:1px solid var(--line)}
+.mk span{display:block;margin-top:5px;text-align:right;font-size:9.6px;line-height:1.3;color:var(--muted);letter-spacing:.02em;white-space:nowrap}
+.mk b{color:var(--fg);font-weight:700}
+sup{font-size:.55em;position:relative;top:-.9em;vertical-align:baseline;line-height:0;font-weight:700;margin-left:1px}
+.btn{font:inherit;font-size:13px;border:1px solid var(--line);background:var(--surface);color:var(--fg);border-radius:8px;padding:7px 10px;cursor:pointer}
+.btn.big{min-height:48px;font-size:14px;font-weight:700;border-radius:12px}
+.btn.pri{background:var(--blue);color:var(--surface);border-color:var(--blue)}
+.hcont{display:block;width:100%;text-align:left;min-height:44px;border-radius:12px;margin:14px 0 8px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:14px}
+.hst{font-size:12px;color:var(--muted);font-family:var(--f-mono);margin:12px 0 8px}
+.ug{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+.ut{--w:var(--blue);display:flex;flex-direction:column;gap:3px;text-align:left;font:inherit;color:var(--fg);background:color-mix(in srgb,var(--w) 7%,var(--surface));border:1px solid color-mix(in srgb,var(--w) 24%,var(--line));border-radius:14px;padding:11px 12px 10px;min-height:104px;cursor:pointer}
+.ut:active{transform:scale(.98)}
+.ut .un{font-family:var(--f-mono);font-size:11.5px;font-weight:700;color:var(--w)}
+.ut .nm{font-size:14.5px;font-weight:700;line-height:1.3;word-break:keep-all;overflow-wrap:anywhere;flex:1}
+.ut .mt{font-size:11.5px;color:var(--muted);font-family:var(--f-mono)}
+.ut .pg2{display:block;height:4px;border-radius:2px;background:color-mix(in srgb,var(--w) 15%,var(--line));overflow:hidden}
+.ut .pg2 i{display:block;height:100%;background:var(--w)}
+.ut.a1{--w:var(--c3)}.ut.a2{--w:var(--red)}.ut.a3{--w:var(--blue)}.ut.a4{--w:var(--c2)}.ut.a5{--w:var(--c4)}.ut.a6{--w:var(--c5)}
 .empty{color:var(--muted);text-align:center;padding:26px 8px;border:1px dashed var(--line);border-radius:12px;font-size:14px}
+h2{font-size:13px;color:var(--muted);margin:26px 0 8px;font-weight:700}
 .row{display:flex;align-items:center;gap:10px;background:var(--surface);border:1px solid var(--line);border-radius:10px;padding:10px 12px;margin-bottom:8px}
 .row .tx{flex:1;min-width:0;font-size:14px}
 .row .tx small{display:block;color:var(--muted);font-size:12px}
-.st{font-weight:700}.st.ok{color:var(--ok)}.st.no{color:var(--red)}
+.st{font-weight:700;font-size:13px}.st.ok{color:var(--ok)}.st.no{color:var(--red)}
+.fl{display:grid;gap:6px;margin-top:8px}
+.fi{display:flex;align-items:center;gap:8px;background:var(--surface);border:1px solid var(--line);border-radius:10px;padding:8px 10px}
+.fi .tx{flex:1;min-width:0}.fi .t{font-size:14px;font-weight:500}
+.fi .m{font-size:11.5px;color:var(--muted);font-family:var(--f-mono);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.fi .del{flex:none;border:0;background:none;color:var(--muted);font:inherit;font-size:12.5px;padding:6px;cursor:pointer}
+.help{font-size:12.5px;color:var(--muted);margin:8px 2px 0}
 #msg{position:fixed;left:50%;bottom:20px;transform:translateX(-50%);max-width:min(92vw,520px);background:var(--fg);color:var(--bg);border-radius:12px;padding:10px 14px;font-size:14px;box-shadow:0 4px 16px rgba(0,0,0,.25)}
-#msg[hidden]{display:none}
-.help{font-size:13px;color:var(--muted);margin:8px 2px 0}
-.foot{color:var(--muted);font-size:12px;text-align:center;margin-top:28px}
+[hidden]{display:none!important}
+.mk-foot{text-align:center;font-size:11.5px;color:var(--muted);margin:28px 0 0;letter-spacing:.04em}
+.mk-foot b{color:var(--fg);font-weight:700}
+.ver{text-align:center;font-size:11px;color:var(--muted);margin:4px 0 0;font-family:var(--f-mono)}
 </style></head><body>
 <div class="wrap">
-  <h1>카드 듣기</h1>
-  <p class="sub">단답·공식 카드를 화면을 꺼도 이어서 읽어 줍니다.</p>
+  <div class="top">
+    <div class="tx"><h1>통합카드</h1><p class="sub" id="sub"></p><button class="btn" id="theme" type="button" style="margin-top:8px">화면: 자동</button></div>
+    <div class="mk" id="mk" hidden><img id="mkimg" alt="꼬북이물대포 소방기술사 수련장" width="118" height="106"><span>made by <b>꼬북이물대포<sup>TM</sup></b></span></div>
+  </div>
 
-  <button class="btn pri" id="imp" type="button">＋ 카드 파일 가져오기</button>
-  <p class="help">드라이브나 휴대폰에 있는 카드 HTML 파일을 고르세요(여러 개 가능). 이름이 같은 파일을 다시 가져오면 새 파일로 바뀌고, 외움 기록은 그대로 남습니다.</p>
-
-  <h2>내 카드</h2>
-  <div class="list" id="list"></div>
+  <button class="btn hcont" id="cont" type="button" hidden></button>
+  <p class="hst" id="hst"></p>
+  <div class="ug" id="ug"></div>
 
   <h2>점검</h2>
-  <div class="row"><div class="tx">한국어 음성 <small id="vh">확인 중…</small></div><span class="st" id="vs"></span><button class="btn sm" id="vset" type="button">음성 설정</button></div>
-  <div class="row"><div class="tx">배터리 최적화 제외 <small>화면을 끈 채 오래 들을 때 끊기지 않게 합니다(권장).</small></div><span class="st" id="bs"></span><button class="btn sm" id="bset" type="button" hidden>제외하기</button></div>
+  <div class="row"><div class="tx">한국어 음성 <small id="vh">확인 중…</small></div><span class="st" id="vs"></span><button class="btn" id="vset" type="button">음성 설정</button></div>
+  <div class="row"><div class="tx">배터리 최적화 제외 <small>화면을 끈 채 오래 들을 때 끊기지 않게 합니다(권장).</small></div><span class="st" id="bs"></span><button class="btn" id="bset" type="button" hidden>제외하기</button></div>
 
   <h2>글자 크기</h2>
   <div class="row"><div class="tx">카드 글자 배율 <small id="zh"></small></div>
-    <button class="btn sm" id="zm" type="button" aria-label="글자 작게">－</button><span class="st" id="zv" style="min-width:3.4em;text-align:center">100%</span><button class="btn sm" id="zp" type="button" aria-label="글자 크게">＋</button></div>
-  <div style="display:flex;gap:8px;margin-bottom:4px"><button class="btn sm" id="z100" type="button">100%로 되돌리기</button></div>
+    <button class="btn" id="zm" type="button" aria-label="글자 작게">－</button><span class="st" id="zv" style="min-width:3.4em;text-align:center">100%</span><button class="btn" id="zp" type="button" aria-label="글자 크게">＋</button></div>
+  <button class="btn" id="z100" type="button">100%로 되돌리기</button>
 
   <h2>외움 기록</h2>
   <div class="row"><div class="tx">백업·복원 <small>외움 체크·듣기 설정·읽던 위치를 파일로 저장하거나 되돌립니다. 앱을 지웠다 다시 깔 때 쓰세요.</small></div></div>
-  <div style="display:flex;gap:8px"><button class="btn sm" id="bk" type="button">백업 파일 저장</button><button class="btn sm" id="rs" type="button">백업에서 복원</button></div>
+  <div style="display:flex;gap:8px"><button class="btn" id="bk" type="button">백업 파일 저장</button><button class="btn" id="rs" type="button">백업에서 복원</button></div>
 
-  <p class="foot" id="ver"></p>
+  <h2>카드 파일</h2>
+  <button class="btn" id="imp" type="button" style="width:100%;min-height:44px;border-radius:12px">＋ 카드 파일 가져오기</button>
+  <p class="help">새로 만든 카드는 같은 이름으로 다시 가져오면 파일만 바뀌고 외움 기록은 남습니다.</p>
+  <div class="fl" id="fl"></div>
+
+  <p class="mk-foot">— made by <b>꼬북이물대포<sup>TM</sup></b> —</p>
+  <p class="ver" id="ver"></p>
 </div>
 <div id="msg" hidden></div>
 <script>
 (function(){
 const A=window.CardApp,$=id=>document.getElementById(id);
 const esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const num=n=>Number(n).toLocaleString('ko-KR');
 let mt=0;const msg=t=>{const m=$('msg');m.textContent=t;m.hidden=false;clearTimeout(mt);mt=setTimeout(()=>m.hidden=true,3500)};
 const size=n=>n>1048576?(n/1048576).toFixed(1)+'MB':Math.max(1,Math.round(n/1024))+'KB';
 const day=t=>{const d=new Date(t);return (d.getMonth()+1)+'/'+d.getDate()+' '+String(d.getHours()).padStart(2,'0')+':'+String(d.getMinutes()).padStart(2,'0')};
+const ls=k=>{try{return localStorage.getItem(k)}catch(e){return null}};
+
+// 화면 밝기: 카드들과 같은 저장값(fc_theme)을 함께 쓴다
+const TH=['auto','dark','light'],THN={auto:'자동',dark:'어둡게',light:'밝게'};let th=ls('fc_theme')||'auto';
+const applyTh=()=>{if(th==='auto')delete document.documentElement.dataset.theme;else document.documentElement.dataset.theme=th;$('theme').textContent='화면: '+THN[th]};
+$('theme').onclick=()=>{th=TH[(TH.indexOf(th)+1)%3];try{localStorage.setItem('fc_theme',th)}catch(e){}applyTh()};applyTh();
+
+// 타일 순서: 상권 단답 · 상권 공식 · 하권 단답 · 하권 공식 · K소방 · 서브노트, 나머지는 그 뒤
+const ORDER=[/상권.*단답/,/상권.*공식/,/하권.*단답/,/하권.*공식/,/k소방/i,/서브노트/];
+const rank=c=>{const t=(c.title+' '+c.name).replace(/\s+/g,'');const i=ORDER.findIndex(r=>r.test(t));return i<0?99:i};
+const kind=t=>/공식/.test(t)?'공식':/단답/.test(t)?'단답':'카드';
+const open=n=>{location.href='/cards/'+encodeURIComponent(n)};
+let files=[];
 function render(){
-  const L=$('list');let a=[];try{a=JSON.parse(A.listCards())}catch(e){}
-  if(!a.length){L.innerHTML='<div class="empty">아직 가져온 카드가 없습니다.<br>위의 「카드 파일 가져오기」를 누르세요.</div>';return}
-  L.innerHTML=a.map(c=>`<div class="card"><div class="tx" data-n="${esc(c.name)}"><div class="t">${esc(c.title)}</div><div class="m">${esc(c.name)} · ${size(c.size)} · ${day(c.time)} 가져옴</div></div><button class="del" data-n="${esc(c.name)}" data-t="${esc(c.title)}" type="button">지우기</button></div>`).join('');
+  try{files=JSON.parse(A.listCards())}catch(e){files=[]}
+  files.sort((a,b)=>rank(a)-rank(b)||a.title.localeCompare(b.title,'ko'));
+  let tn=0,td=0;
+  files.forEach(c=>{let s=null;try{s=JSON.parse(ls('cardapp:stat:'+c.name)||'null')}catch(e){}
+    c.n=c.count||(s&&s.n)||0;c.d=s?Math.min(s.d||0,c.n||s.d||0):0;tn+=c.n;td+=c.d});
+  $('sub').textContent=files.length?'카드 파일 '+files.length+'개 · 카드 '+num(tn)+'장':'카드 파일을 가져오세요';
+  $('hst').textContent=files.length?'파일 '+files.length+'개 · 카드 '+num(tn)+'장 · 외움 '+num(td)+'장':'';
+  const U=$('ug');
+  if(!files.length){U.className='';U.innerHTML='<div class="empty">아직 가져온 카드가 없습니다.<br>맨 아래 「카드 파일 가져오기」를 누르세요.</div>'}
+  else{U.className='ug';U.innerHTML=files.map((c,i)=>{const p=c.n?Math.round(c.d/c.n*1000)/10:0;
+    return `<button class="ut a${i%6+1}" type="button" data-n="${esc(c.name)}"><span class="un">${kind(c.title)}</span><span class="nm">${esc(c.title)}</span><span class="mt">${c.n?num(c.n)+'장 · ':''}외움 ${num(c.d)}</span><span class="pg2"><i style="width:${p}%"></i></span></button>`}).join('')}
+  // 이어서 보기: 마지막으로 연 카드 파일
+  const last=ls('cardapp:last'),lf=files.find(c=>c.name===last),B=$('cont');
+  if(lf){B.hidden=false;B.textContent='이어서 보기 · '+lf.title;B.onclick=()=>open(lf.name)}else B.hidden=true;
+  // 아래쪽 파일 관리
+  $('fl').innerHTML=files.map(c=>`<div class="fi"><div class="tx"><div class="t">${esc(c.title)}</div><div class="m">${esc(c.name)} · ${size(c.size)} · ${day(c.time)} 가져옴</div></div><button class="del" type="button" data-n="${esc(c.name)}" data-t="${esc(c.title)}">지우기</button></div>`).join('');
+  // 꼬북이 그림(가져온 카드 파일에서 꺼낸 것)
+  if(files.length){const im=$('mkimg');im.onload=()=>{$('mk').hidden=false};im.onerror=()=>{$('mk').hidden=true};im.src='/brand.img?'+files.length+'_'+files.reduce((s,c)=>Math.max(s,c.time),0)}
+  else $('mk').hidden=true;
 }
-$('list').addEventListener('click',e=>{
-  const d=e.target.closest('.del');
-  if(d){if(confirm('「'+d.dataset.t+'」 파일을 앱에서 지울까요?\n(외움 기록은 남습니다)')){A.deleteCard(d.dataset.n);render();msg('지웠습니다.')}return}
-  const t=e.target.closest('.tx[data-n]');if(t)location.href='/cards/'+encodeURIComponent(t.dataset.n);
-});
+$('ug').addEventListener('click',e=>{const t=e.target.closest('.ut[data-n]');if(t)open(t.dataset.n)});
+$('fl').addEventListener('click',e=>{const d=e.target.closest('.del');if(!d)return;
+  if(confirm('「'+d.dataset.t+'」 파일을 앱에서 지울까요?\n(외움 기록은 남습니다)')){A.deleteCard(d.dataset.n);render();msg('지웠습니다.')}});
 $('imp').onclick=()=>A.importCards();
 $('vset').onclick=()=>A.openVoiceSettings();
 $('bset').onclick=()=>A.askBattery();
@@ -82,15 +139,15 @@ $('bk').onclick=()=>{const o={};for(let i=0;i<localStorage.length;i++){const k=l
   A.saveBackup(JSON.stringify({app:'cards',saved:new Date().toISOString(),data:o}))};
 $('rs').onclick=()=>A.loadBackup();
 window.home={
-  refresh(){render();battery()},
+  refresh(){render();battery();th=ls('fc_theme')||'auto';applyTh()},
   busy(t){msg(t)},
   msg(t){msg(t)},
   imported(r){render();if(!r)return;const ok=r.ok||[],bad=r.bad||[];
     msg((ok.length?ok.length+'개 가져옴':'')+(ok.length&&bad.length?', ':'')+(bad.length?bad.length+'개는 카드 HTML이 아니라 건너뜀':''))},
   restore(text){let j;try{j=JSON.parse(text)}catch(e){msg('백업 파일을 읽지 못했습니다.');return}
-    const d=j&&j.data;if(!d||typeof d!=='object'){msg('카드 듣기 백업 파일이 아닙니다.');return}
+    const d=j&&j.data;if(!d||typeof d!=='object'){msg('통합카드 백업 파일이 아닙니다.');return}
     const n=Object.keys(d).length;if(!confirm('백업의 기록 '+n+'개로 덮어쓸까요?'))return;
-    Object.keys(d).forEach(k=>{try{localStorage.setItem(k,String(d[k]))}catch(e){}});msg('복원했습니다('+n+'개).')},
+    Object.keys(d).forEach(k=>{try{localStorage.setItem(k,String(d[k]))}catch(e){}});msg('복원했습니다('+n+'개).');render()},
   voice(r,eng){const s=$('vs'),h=$('vh');
     if(r==='ok'){s.textContent='준비됨';s.className='st ok';h.textContent='음성 엔진: '+(eng||'기본')}
     else if(r==='nokorean'){s.textContent='없음';s.className='st no';h.textContent='「음성 설정」에서 한국어 음성 데이터를 설치하세요.'}
@@ -103,7 +160,7 @@ function zoomShow(){$('zv').textContent=ZI.zoom+'%';
 function zoomSet(v){ZI.zoom=Math.max(70,Math.min(160,v));A.setTextZoom(ZI.zoom);zoomShow()}
 $('zm').onclick=()=>zoomSet(ZI.zoom-5);$('zp').onclick=()=>zoomSet(ZI.zoom+5);$('z100').onclick=()=>zoomSet(100);
 zoomShow();
-$('ver').textContent='카드 듣기 '+(A.version()||'');
+$('ver').textContent='통합카드 '+(A.version()||'');
 render();battery();A.checkVoice();
 })();
 </script>

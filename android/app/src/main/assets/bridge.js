@@ -1,4 +1,4 @@
-/* 카드 듣기 앱: 카드 HTML 맨 앞에 끼워 넣는 연결 스크립트.
+/* 통합카드 앱: 카드 HTML 맨 앞에 끼워 넣는 연결 스크립트.
  * 1) 화면이 꺼져도 카드 스크립트가 스스로 멈추지 않게 '화면 보임' 상태를 유지한다.
  * 2) 브라우저 음성(speechSynthesis) 자리에 앱 음성을 넣는다(🔊 질문·답 버튼용).
  * 3) '연속 듣기'(▶, 카드별 ▶, 목록의 랜덤·순서 듣기)는 읽을 목록을 만들어 앱의 읽기 서비스로 넘긴다.
@@ -19,7 +19,21 @@
 
   /* ── 2) 음성 자리 바꾸기 ── */
   var ready = false; // 카드 스크립트가 처음 열릴 때 부르는 cancel()은 무시(읽는 중 다시 열려도 끊기지 않게)
-  document.addEventListener('DOMContentLoaded', function () { setTimeout(function () { ready = true; sync(); }, 0); });
+  document.addEventListener('DOMContentLoaded', function () { setTimeout(function () { ready = true; sync(); saveStat(); }, 0); });
+  // 첫 화면 타일에 보일 외움 수와 '이어서 보기'용 마지막 파일을 남긴다
+  function saveStat() {
+    try {
+      var name = decodeURIComponent(location.pathname.replace(/^\/cards\//, ''));
+      if (!name || name === location.pathname) return;
+      localStorage.setItem('cardapp:last', name);
+      var n = 0, d = 0;
+      try { n = D.length; } catch (e) {}
+      try { d = done.size; } catch (e) {}
+      if (n) localStorage.setItem('cardapp:stat:' + name, JSON.stringify({ n: n, d: d }));
+    } catch (e) {}
+  }
+  addEventListener('click', function (e) { if (e.target && e.target.closest && e.target.closest('.chk')) setTimeout(saveStat, 0); }, true);
+  addEventListener('pagehide', saveStat);
   var VOICE = { lang: 'ko-KR', name: '안드로이드 음성', default: true, localService: true, voiceURI: 'android-tts' };
   function Utt(t) {
     this.text = t == null ? '' : String(t);

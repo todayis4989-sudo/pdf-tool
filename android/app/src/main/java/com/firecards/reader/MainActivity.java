@@ -147,6 +147,16 @@ public class MainActivity extends Activity implements ReaderService.Listener {
             if (path.equals("/home.html")) {
                 return resp("text/html", getAssets().open("home.html"));
             }
+            if (path.equals("/brand.img")) {
+                java.io.File b = store.brand();
+                if (b == null) return notFound();
+                byte[] h = new byte[4];
+                try (InputStream in = new java.io.FileInputStream(b)) {
+                    in.read(h);
+                }
+                String mime = (h[0] & 0xff) == 0x89 ? "image/png" : (h[0] == 'R' ? "image/webp" : "image/jpeg");
+                return resp(mime, new java.io.FileInputStream(b));
+            }
             if (path.startsWith("/cards/")) {
                 String name = path.substring("/cards/".length());
                 InputStream in = store.openWithInjection(name, bridgeJs);

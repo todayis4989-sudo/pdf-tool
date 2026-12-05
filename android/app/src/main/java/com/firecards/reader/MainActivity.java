@@ -55,6 +55,8 @@ public class MainActivity extends Activity implements ReaderService.Listener {
     private WebView web;
     private Bridge bridge;
     private CardStore store;
+    private android.content.SharedPreferences prefs;
+    private int baseZoom = 100; // 이 휴대폰에서 앱 화면이 원래 쓰던 글자 배율(참고용)
     private byte[] bridgeJs;
     private final ExecutorService io = Executors.newSingleThreadExecutor();
     private String pendingBackup;
@@ -63,6 +65,7 @@ public class MainActivity extends Activity implements ReaderService.Listener {
     protected void onCreate(Bundle saved) {
         super.onCreate(saved);
         store = new CardStore(this);
+        prefs = getSharedPreferences("settings", MODE_PRIVATE);
         root = new FrameLayout(this);
         setContentView(root);
         if (Build.VERSION.SDK_INT >= 35) {
@@ -95,6 +98,9 @@ public class MainActivity extends Activity implements ReaderService.Listener {
         s.setAllowFileAccess(false);
         s.setAllowContentAccess(false);
         s.setMediaPlaybackRequiresUserGesture(false);
+        // 글자 배율: 기본 100%(크롬 기본과 같게). 휴대폰 글꼴 크기를 따라 커지지 않도록 직접 정한다.
+        baseZoom = s.getTextZoom();
+        s.setTextZoom(prefs.getInt("textZoom", 100));
         web.addJavascriptInterface(bridge, "CardApp");
         web.setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_IMPORTANT, false);
         web.setWebChromeClient(new WebChromeClient());
@@ -466,6 +472,28 @@ public class MainActivity extends Activity implements ReaderService.Listener {
                 } catch (ActivityNotFoundException e) {
                     startActivity(new Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS));
                 }
+            });
+        }
+
+        @JavascriptInterface
+        public String textZoom() {
+            try {
+                return new JSONObject()
+                        .put("zoom", prefs.getInt("textZoom", 100))
+                        .put("base", baseZoom)
+                        .put("font", Math.round(getResources().getConfiguration().fontScale * 100))
+                        .toString();
+            } catch (org.json.JSONException e) {
+                return "{}";
+            }
+        }
+
+        @JavascriptInterface
+        public void setTextZoom(int z) {
+            final int v = Math.max(70, Math.min(160, z));
+            prefs.edit().putInt("textZoom", v).apply();
+            runOnUiThread(() -> {
+                if (web != null) web.getSettings().setTextZoom(v);
             });
         }
 

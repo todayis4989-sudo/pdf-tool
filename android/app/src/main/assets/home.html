@@ -44,6 +44,11 @@ h2{font-size:13px;color:var(--muted);margin:22px 0 8px;font-weight:700}
   <div class="row"><div class="tx">한국어 음성 <small id="vh">확인 중…</small></div><span class="st" id="vs"></span><button class="btn sm" id="vset" type="button">음성 설정</button></div>
   <div class="row"><div class="tx">배터리 최적화 제외 <small>화면을 끈 채 오래 들을 때 끊기지 않게 합니다(권장).</small></div><span class="st" id="bs"></span><button class="btn sm" id="bset" type="button" hidden>제외하기</button></div>
 
+  <h2>글자 크기</h2>
+  <div class="row"><div class="tx">카드 글자 배율 <small id="zh"></small></div>
+    <button class="btn sm" id="zm" type="button" aria-label="글자 작게">－</button><span class="st" id="zv" style="min-width:3.4em;text-align:center">100%</span><button class="btn sm" id="zp" type="button" aria-label="글자 크게">＋</button></div>
+  <div style="display:flex;gap:8px;margin-bottom:4px"><button class="btn sm" id="z100" type="button">100%로 되돌리기</button></div>
+
   <h2>외움 기록</h2>
   <div class="row"><div class="tx">백업·복원 <small>외움 체크·듣기 설정·읽던 위치를 파일로 저장하거나 되돌립니다. 앱을 지웠다 다시 깔 때 쓰세요.</small></div></div>
   <div style="display:flex;gap:8px"><button class="btn sm" id="bk" type="button">백업 파일 저장</button><button class="btn sm" id="rs" type="button">백업에서 복원</button></div>
@@ -91,6 +96,13 @@ window.home={
     else if(r==='nokorean'){s.textContent='없음';s.className='st no';h.textContent='「음성 설정」에서 한국어 음성 데이터를 설치하세요.'}
     else{s.textContent='없음';s.className='st no';h.textContent='음성 엔진이 없습니다. Google 음성 인식 및 합성 앱을 설치하세요.'}}
 };
+// 글자 배율(5% 단위). 이 화면에도 바로 적용되어 크기를 눈으로 맞출 수 있다
+let ZI={zoom:100,base:100,font:100};try{ZI=JSON.parse(A.textZoom())}catch(e){}
+function zoomShow(){$('zv').textContent=ZI.zoom+'%';
+  $('zh').textContent='기본 100%. 크롬과 크기가 다르면 ＋·－로 맞추세요.'+(ZI.base!==100?' (이 앱 화면이 원래 쓰던 배율: '+ZI.base+'%)':'')}
+function zoomSet(v){ZI.zoom=Math.max(70,Math.min(160,v));A.setTextZoom(ZI.zoom);zoomShow()}
+$('zm').onclick=()=>zoomSet(ZI.zoom-5);$('zp').onclick=()=>zoomSet(ZI.zoom+5);$('z100').onclick=()=>zoomSet(100);
+zoomShow();
 $('ver').textContent='카드 듣기 '+(A.version()||'');
 render();battery();A.checkVoice();
 })();

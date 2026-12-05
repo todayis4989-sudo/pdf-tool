@@ -526,7 +526,7 @@ function pageText(lines) {
 /* ---------- 인식 결과 고치기 ---------- */
 const LOW_CONF = 70, MAX_CROPS = 600;
 // 빠진 글줄을 다시 읽었을 때 넣는 기준(줄의 낱말 평균 신뢰도 %). 그림·잡티를 글자로 잘못 넣지 않도록 높게 둔다
-const MISS_CONF = 75;
+const MISS_CONF = 75, MISS_STOP = 6;
 let ocrState = null;
 
 /** 고치기 화면에 보여 줄 원본 줄 사진(앞뒤 여백 포함, 그 줄은 주황 테두리) → JPEG Blob */
@@ -1028,6 +1028,7 @@ $('#ocrRun').addEventListener('click', () => {
       // 조각난 글줄 다시 읽기: 한 줄이 여러 줄로 쪼개지고 글자 하나가 위아래로 갈린 행만, 행 전체를 한 줄(PSM 7)로 다시 읽어
       // 평균 신뢰도가 70% 이상이고 원래 조각들보다 낮지 않으며 글자를 크게 잃지 않을 때 바꾼다.
       let fragNote = '';
+      const tFrag = performance.now();
       const frags = L.fragmentedRows(lines);
       if (frags.length) {
         $('#busySub').textContent = `${i + 1}쪽 · 조각난 줄 ${frags.length}개 다시 읽기`;
@@ -1047,22 +1048,31 @@ $('#ocrRun').addEventListener('click', () => {
         }
         await step(w.setParameters({ tessedit_pageseg_mode: '3' }));
         if (fixed) fragNote = ` · 조각난 줄 ${fixed}개 다시 읽음`;
+        if (window.__ocrDebug) window.__ocrDebug.push({ page: i + 1, what: `조각난 행 ${frags.length}개 중 ${fixed}개 바꿈 (${Math.round(performance.now() - tFrag)}ms)`, lines: [] });
       }
       // 빠진 글줄 다시 읽기: tesseract 가 글줄을 통째로 빠뜨리는 경우가 있다(글줄이 드문드문한 쪽에서 시험으로 확인 —
       // 빠진 줄은 신뢰도 표시도 없어 고치기 화면에도 안 나온다). 인식된 줄 밖에 글자 크기 덩어리가 줄지어 남아 있으면
       // 그 영역만 '한 덩어리 글'(PSM 6)로 다시 읽고, 충분히 믿을 만한 줄만 읽는 순서 자리에 넣는다.
       let missNote = '';
+      const tMiss = performance.now();
       const miss = L.missedRegions(lines, inkBoxes, leaders, 0.8 * ocrDpi / 25.4);
+      if (window.__ocrDebug) window.__ocrDebug.push({ page: i + 1, what: `덩어리 ${inkBoxes.length}개, 빠진 곳 찾기 ${Math.round(performance.now() - tMiss)}ms`, lines: [] });
       if (miss.length) {
         $('#busySub').textContent = `${i + 1}쪽 · 빠진 듯한 곳 ${miss.length}개 다시 읽기`;
         await step(w.setParameters({ tessedit_pageseg_mode: '6' }));
-        let got = 0;
+        // 큰 묶음부터 읽는다. 연달아 MISS_STOP 곳이 글자로 읽히지 않으면 나머지도 그림·손글씨·잡티로 보고 멈춘다
+        // (손글씨 서식 사진에서 40곳을 다 읽으면 10초가 더 걸렸고 넣은 줄은 없었다 — 시험으로 확인)
+        let got = 0, miss0 = 0, tried = 0;
         for (const m of miss) {
+          tried++;
           const nl = L.dropCovered(await step(rereadRegion(w, base, m.bbox, 0.6 * m.H, 0.4 * m.H, track)), lines)
             .filter((l) => L.meanConf([l]) >= MISS_CONF && /[가-힣A-Za-z0-9]{2}/.test(L.lineText(l)));
           for (const l of nl) L.insertLine(lines, l);
           got += nl.length;
+          miss0 = nl.length ? 0 : miss0 + 1;
+          if (miss0 >= MISS_STOP) break;
         }
+        if (window.__ocrDebug) window.__ocrDebug.push({ page: i + 1, what: `빠진 곳 ${miss.length}개 중 ${tried}개 읽음, ${got}줄 넣음 (${Math.round(performance.now() - tMiss)}ms) ` + JSON.stringify(miss.map((m) => [m.n, Math.round(m.bbox.x1 - m.bbox.x0), Math.round(m.bbox.y1 - m.bbox.y0)])), lines: [] });
         await step(w.setParameters({ tessedit_pageseg_mode: '3' }));
         if (got) missNote = ` · 빠진 줄 ${got}개 다시 읽어 넣음`;
       }

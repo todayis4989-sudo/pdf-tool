@@ -298,7 +298,11 @@
         }
       }
     }
-    cl = cl.filter((c) => c.n >= 3 && c.H >= minH && c.x1 - c.x0 >= 2 * c.H);
+    // 글줄 모양만: 인식된 보통 줄 높이(낱말 2개 이상인 줄의 중앙값)의 3배를 넘는 덩어리는 손글씨·그림 영역으로 보고 뺀다
+    // (손글씨 서식 사진에서 큰 영역 몇 곳을 다시 읽는 데 10초가 걸렸고 넣은 줄은 없었다 — 시험으로 확인)
+    const hs = lines.filter((l) => l.bbox && l.words.length >= 2).map((l) => l.bbox.y1 - l.bbox.y0).sort((a, b) => a - b);
+    const maxRegionH = hs.length ? 3 * hs[hs.length >> 1] : Infinity;
+    cl = cl.filter((c) => c.n >= 3 && c.H >= minH && c.x1 - c.x0 >= 2 * c.H && c.y1 - c.y0 <= maxRegionH);
     cl.sort((a, b) => b.n - a.n);
     return cl.slice(0, max).map((c) => ({ bbox: { x0: c.x0, y0: c.y0, x1: c.x1, y1: c.y1 }, H: c.H, n: c.n }));
   }

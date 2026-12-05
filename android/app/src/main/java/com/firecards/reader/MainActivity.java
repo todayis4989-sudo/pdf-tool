@@ -98,6 +98,10 @@ public class MainActivity extends Activity implements ReaderService.Listener {
         s.setAllowFileAccess(false);
         s.setAllowContentAccess(false);
         s.setMediaPlaybackRequiresUserGesture(false);
+        // 두 손가락 확대: 내장 확대 기능은 기본이 꺼져 있어 켠다. 화면 위 ＋/－ 버튼은 쓰지 않는다(문서 권고).
+        s.setSupportZoom(true);
+        s.setBuiltInZoomControls(true);
+        s.setDisplayZoomControls(false);
         // 글자 배율: 기본 100%(크롬 기본과 같게). 휴대폰 글꼴 크기를 따라 커지지 않도록 직접 정한다.
         baseZoom = s.getTextZoom();
         s.setTextZoom(prefs.getInt("textZoom", 100));

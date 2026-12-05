@@ -67,6 +67,7 @@
       <label class="opt"><input type="radio" name="pmode" value="color"> 문서 스캔 — 컬러 <span class="hint">(그림자 제거, 색 도장·형광펜 보존)</span></label>
       <p class="hint">문서 스캔은 종이 네 모서리를 찾아 반듯하게 펴고 배경을 하얗게 만듭니다. 사진마다 <b>[모서리 맞추기]</b>로 확인·수정하세요. 보정 결과는 원본 해상도로 계산하고 추가 압축 손실이 없는 PNG로 넣습니다(보정 자체는 이미지를 새로 만드는 작업입니다).</p>
       <label class="opt"><input type="checkbox" id="photoCurl" checked> 휜 종이 펴기 — 표 선·밑줄처럼 긴 직선을 찾아 곧게 펴지도록 전체를 바로잡음 (문서 스캔일 때. 선이 없는 문서는 그대로)</label>
+      <label class="opt"><input type="checkbox" id="photoMark" checked> 카메라 워터마크 지우기 — 사진 아래쪽에 찍힌 흰 글씨(갤럭시 'Galaxy S25 Ultra · 날짜 시간' 등)를 찾아 둘레 종이 색으로 채움 (원본 그대로일 때는 원본 사진 데이터는 두고 그 자리만 덮음)</label>
       <label class="field">용지 크기
         <select id="photoPage"><option value="auto" selected>자동 — A4 비율에 가까우면 A4에 꽉 맞춤, 아니면 사진 비율 그대로</option><option value="a4fill">A4에 꽉 맞춤 (문서)</option><option value="a4">A4 용지에 넣기 (남는 곳 흰 여백)</option><option value="fit">사진 비율 그대로</option></select></label>
     </fieldset>

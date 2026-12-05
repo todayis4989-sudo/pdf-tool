@@ -330,8 +330,51 @@ function editQuad(it) {
 
 const canvasToPng = (c) => new Promise((res, rej) => c.toBlob(async (b) => (b ? res(new Uint8Array(await b.arrayBuffer())) : rej(new Error('PNG 변환 실패'))), 'image/png'));
 
+/** 카메라 워터마크(사진 아래쪽 흰 글씨 — 갤럭시 'Galaxy S25 Ultra · 날짜 시간' 등)를 찾아 RGBA 를 직접 고친다. 찾으면 상자 반환 */
+function eraseCameraMark(px, w, h, name, notes) {
+  const mk = window.Scan.findCameraMark(px, w, h);
+  if (!mk) { notes.push(`${name}: 카메라 워터마크(사진 아래쪽 흰 글씨)를 찾지 못해 그대로 두었습니다`); return null; }
+  window.Scan.eraseMark(px, w, h, mk);
+  notes.push(`${name}: 카메라 워터마크(사진 아래쪽 흰 글씨)를 찾아 둘레 종이 색으로 지웠습니다`);
+  return mk;
+}
+
+/**
+ * '원본 그대로'에서 워터마크 지우기: 원본 사진 데이터는 그대로 두고, 워터마크 상자만 PNG 조각으로 만들어
+ * PDF 에서 사진 위에 덮는다. 반환: imgpdf 의 patches 배열 또는 null
+ */
+async function markPatch(it, notes) {
+  // 색 변환 없이 풀어야 PDF 에 그대로 들어간 원본 사진(DeviceRGB)과 덮는 조각의 색이 같다
+  const raw = { colorSpaceConversion: 'none' };
+  let bmp = await decodeImage(it.bytes, it.type, raw);
+  if (bmp.width * bmp.height > MAX_SCAN_PIXELS) {
+    const k = Math.sqrt(MAX_SCAN_PIXELS / (bmp.width * bmp.height));
+    bmp.close();
+    bmp = await decodeImage(it.bytes, it.type, { ...raw, resizeWidth: Math.round(it.w * k), resizeHeight: Math.round(it.h * k), resizeQuality: 'high' });
+  }
+  const W = bmp.width, H = bmp.height;
+  const c = document.createElement('canvas'); c.width = W; c.height = H;
+  const cx = c.getContext('2d', { willReadFrequently: true }); cx.drawImage(bmp, 0, 0); bmp.close();
+  const px = cx.getImageData(0, 0, W, H).data;
+  c.width = c.height = 0;
+  await nextFrame();
+  const mk = window.Scan.findCameraMark(px, W, H);
+  if (!mk) { notes.push(`${it.name}: 카메라 워터마크(사진 아래쪽 흰 글씨)를 찾지 못해 그대로 두었습니다`); return null; }
+  window.Scan.eraseMark(px, W, H, mk);
+  // 조각은 상자 전체를 불투명으로 만든다(바뀐 화소만 남기고 둘레를 투명하게 하면 캔버스가 투명 화소의 색을 검정으로
+  // 저장해, 보기 프로그램이 줄여 그릴 때 경계가 검은 잔줄로 보였다 — 시험으로 확인)
+  const bw = mk.x1 - mk.x0, bh = mk.y1 - mk.y0, out = new ImageData(bw, bh);
+  for (let y = 0; y < bh; y++) out.data.set(px.subarray(((mk.y0 + y) * W + mk.x0) * 4, ((mk.y0 + y) * W + mk.x1) * 4), y * bw * 4);
+  const pc = document.createElement('canvas'); pc.width = bw; pc.height = bh;
+  pc.getContext('2d').putImageData(out, 0, 0);
+  const bytes = await canvasToPng(pc);
+  pc.width = pc.height = 0;
+  notes.push(`${it.name}: 카메라 워터마크(사진 아래쪽 흰 글씨)를 찾아 둘레 종이 색으로 덮었습니다(원본 사진 데이터는 그대로)`);
+  return [{ bytes, x: mk.x0, y: mk.y0, w: bw, h: bh, W, H }];
+}
+
 /** 문서 보정 1장: 원본 해상도로 펴기 → 조명 평탄화 → PNG */
-async function scanOne(it, mode, notes, straighten) {
+async function scanOne(it, mode, notes, straighten, unmark) {
   let bmp = await decodeImage(it.bytes, it.type);
   let k = 1;
   if (bmp.width * bmp.height > MAX_SCAN_PIXELS) {
@@ -345,6 +388,7 @@ async function scanOne(it, mode, notes, straighten) {
   const cx = c.getContext('2d'); cx.drawImage(bmp, 0, 0); bmp.close();
   const src = cx.getImageData(0, 0, sw, sh).data;
   c.width = c.height = 0;
+  if (unmark) { eraseCameraMark(src, sw, sh, it.name, notes); await nextFrame(); }
   const q = scaleQuad(it.quad, sw / it.w);
   const sz = window.Scan.outSize(q);
   // 휜 종이 펴기: 축소본(긴 변 1600px)으로 원근 보정해 긴 직선의 휨을 재고, 원본 해상도로 펼 때 한 번에 반영
@@ -388,7 +432,7 @@ $('#photoRun').addEventListener('click', async () => {
   const pageSel = $('#photoPage').value;
   let name = ($('#photoName').value.trim() || $('#photoName').placeholder || '사진.pdf');
   if (!/\.pdf$/i.test(name)) name += '.pdf';
-  const goOcr = $('#photoOcr').checked;
+  const goOcr = $('#photoOcr').checked, unmark = $('#photoMark').checked;
   let made = null;
   await run('PDF 만드는 중…', async () => {
     const imgs = [], notes = [];
@@ -405,9 +449,10 @@ $('#photoRun').addEventListener('click', async () => {
           notes.push(`${it.name}: JPG·PNG가 아니어서 픽셀 그대로 PNG로 바꿔 넣었습니다`);
         }
         // 원본 사진은 늘리지 않는다: '자동'이면 사진 비율 그대로
-        imgs.push({ name: it.name, bytes, pageMode: pageSel === 'auto' ? 'fit' : pageSel });
+        const patches = unmark ? await markPatch(it, notes) : null;
+        imgs.push({ name: it.name, bytes, pageMode: pageSel === 'auto' ? 'fit' : pageSel, patches });
       } else {
-        imgs.push({ name: it.name, bytes: await scanOne(it, mode, notes, $('#photoCurl').checked), pageMode: pageSel });
+        imgs.push({ name: it.name, bytes: await scanOne(it, mode, notes, $('#photoCurl').checked, unmark), pageMode: pageSel });
       }
     }
     progress(photoItems.length, photoItems.length, 'PDF 저장 중');

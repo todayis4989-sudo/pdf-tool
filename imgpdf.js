@@ -100,6 +100,7 @@
    *                'a4fill' = A4 용지에 꽉 맞춤(비율을 A4 로 맞춤 — 문서 스캔용)
    *                'auto'   = 사진 비율이 A4(1:1.414)와 12% 이내로 가까우면 a4fill, 아니면 fit
    * images[i].pageMode 로 사진마다 따로 정할 수도 있다.
+   * images[i].patches: [{ bytes(PNG), x, y, w, h, W, H }] — 사진 위에 덮을 조각(보이는 방향 화소 좌표, W×H 기준)
    * 반환: { bytes, pages, notes: [문자열] }
    */
   async function imagesToPdf(images, opts = {}, onProgress) {
@@ -143,6 +144,12 @@
         drawObject(xo),
         popGraphicsState(),
       );
+      // 덮을 조각(카메라 워터마크를 지운 자리 등): 원본 사진 데이터는 그대로 두고 그 위에 PNG(투명 바탕)를 얹는다.
+      // 좌표는 보이는 방향(회전 반영)의 화소 좌표, W·H 는 그 좌표의 기준 크기
+      for (const p of images[k].patches || []) {
+        const pi = await doc.embedPng(p.bytes);
+        page.drawImage(pi, { x: ox + (p.x / p.W) * dw, y: oy + dh - ((p.y + p.h) / p.H) * dh, width: (p.w / p.W) * dw, height: (p.h / p.H) * dh });
+      }
       onProgress && onProgress(k + 1, images.length);
     }
     if (!images.length) throw new Error('사진이 없습니다.');

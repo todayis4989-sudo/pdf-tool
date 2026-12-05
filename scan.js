@@ -421,5 +421,204 @@
     return { dx, dy, nx, ny, step };
   }
 
-  return { detectQuad, outSize, warp, flatten, polyArea, measureCurl, dispGrid };
+  /**
+   * 카메라 워터마크 찾기(갤럭시 '기종·날짜·시간'처럼 사진 아래쪽에 찍히는 흰 글씨).
+   * 근거: 인쇄된 흰 글씨(검은 바탕의 흰 글자 등)는 종이가 비치는 것이라 종이보다 밝을 수 없지만, 카메라가 덧씌운 글씨는
+   * 화면 흰색(무채색, 255 가까이)이라 둘레 종이보다 훨씬 밝다(시험 사진: 종이 밝기 116~163, 워터마크 글씨 250 이상·채도 0.5).
+   * 사진 아래 40% 안에서 둘레(국소 평균)보다 30 이상 밝고(200 이상) 무채색(채도 35 이하)인 글자 크기 덩어리가
+   * 가로로 4개 이상 늘어선 줄이 있고, 위아래로 붙은 줄까지 합쳐 6개 이상이며, 둘레 종이(바깥 고리의 75백분위와
+   * 글자 높이 5배 둘레의 90백분위 중 큰 값)보다 평균 30 이상 밝을 때만 워터마크로 본다.
+   * 반환: null 또는 { x0, y0, x1, y1(지울 상자, 원본 좌표), mask(Uint8Array (x1-x0)*(y1-y0), 1=지울 화소),
+   *        core(같은 크기, 1=글자와 진한 그림자 테두리 — 어두워도 지움), n(덩어리 수), glyphH }
+   */
+  function findCameraMark(rgba, w, h) {
+    const k = Math.min(1, 1200 / Math.max(w, h));
+    const sw = Math.max(1, Math.round(w * k)), sh = Math.max(1, Math.round(h * k));
+    const yStart = Math.floor(h * 0.6), ys0 = Math.min(sh - 1, Math.floor(yStart * k)), bh = sh - ys0;
+    const Y = new Float32Array(sw * bh), C = new Float32Array(sw * bh), N = new Uint32Array(sw * bh);
+    for (let y = yStart; y < h; y++) {
+      const ty = Math.min(sh - 1, Math.floor(y * k)) - ys0, row = y * w;
+      if (ty < 0) continue;
+      for (let x = 0; x < w; x++) {
+        const i = (row + x) * 4, r = rgba[i], g = rgba[i + 1], b = rgba[i + 2];
+        const t = ty * sw + Math.min(sw - 1, Math.floor(x * k));
+        Y[t] += 0.299 * r + 0.587 * g + 0.114 * b;
+        C[t] += Math.max(r, g, b) - Math.min(r, g, b);
+        N[t]++;
+      }
+    }
+    for (let t = 0; t < Y.length; t++) if (N[t]) { Y[t] /= N[t]; C[t] /= N[t]; }
+    // 국소 평균 밝기(적분 영상)
+    const R = Math.max(4, Math.round(0.02 * Math.max(sw, sh))), W1 = sw + 1;
+    const I = new Float64Array(W1 * (bh + 1));
+    for (let y = 0; y < bh; y++) { let a = 0; for (let x = 0; x < sw; x++) { a += Y[y * sw + x]; I[(y + 1) * W1 + x + 1] = I[y * W1 + x + 1] + a; } }
+    const mean = (x0, y0, x1, y1) => { x0 = Math.max(0, x0); y0 = Math.max(0, y0); x1 = Math.min(sw, x1); y1 = Math.min(bh, y1); return (I[y1 * W1 + x1] - I[y0 * W1 + x1] - I[y1 * W1 + x0] + I[y0 * W1 + x0]) / Math.max(1, (x1 - x0) * (y1 - y0)); };
+    const cand = new Uint8Array(sw * bh);
+    for (let y = 0; y < bh; y++) for (let x = 0; x < sw; x++) {
+      const t = y * sw + x;
+      if (Y[t] >= 200 && C[t] <= 35 && Y[t] - mean(x - R, y - R, x + R + 1, y + R + 1) >= 30) cand[t] = 1;
+    }
+    // 덩어리(8방향 연결)
+    const seen = new Uint8Array(sw * bh), comps = [], st = [];
+    const minH = Math.max(3, 0.006 * sh), maxH = 0.06 * sh;
+    for (let s0 = 0; s0 < cand.length; s0++) {
+      if (!cand[s0] || seen[s0]) continue;
+      let x0 = sw, y0 = bh, x1 = -1, y1 = -1, a = 0;
+      st.push(s0); seen[s0] = 1;
+      while (st.length) {
+        const t = st.pop(), x = t % sw, y = (t - x) / sw;
+        a++; if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y;
+        for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
+          const xx = x + dx, yy = y + dy;
+          if (xx < 0 || yy < 0 || xx >= sw || yy >= bh) continue;
+          const u = yy * sw + xx;
+          if (cand[u] && !seen[u]) { seen[u] = 1; st.push(u); }
+        }
+      }
+      const hh = y1 - y0 + 1, ww = x1 - x0 + 1;
+      if (hh >= minH && hh <= maxH && ww <= 3 * hh + 2 && a >= 4) comps.push({ x0, y0, x1, y1, h: hh, cy: (y0 + y1) / 2 });
+    }
+    // 줄로 묶기
+    comps.sort((p, q) => p.x0 - q.x0);
+    const lines = [];
+    for (const c of comps) {
+      const L = lines.find((l) => Math.abs(c.cy - l.cy) <= 0.5 * Math.max(c.h, l.h) && c.x0 - l.x1 <= 1.5 * l.h && c.x0 - l.x1 >= -l.h);
+      if (L) { L.n++; L.x1 = Math.max(L.x1, c.x1); L.y0 = Math.min(L.y0, c.y0); L.y1 = Math.max(L.y1, c.y1); L.hs.push(c.h); L.h = Math.max(L.h, c.h); }
+      else lines.push({ x0: c.x0, x1: c.x1, y0: c.y0, y1: c.y1, cy: c.cy, h: c.h, n: 1, hs: [c.h] });
+    }
+    const good = lines.filter((l) => l.n >= 4).sort((p, q) => p.y0 - q.y0);
+    // 위아래로 붙은 줄을 한 덩이로
+    const blocks = [];
+    for (const l of good) {
+      const b = blocks.find((q) => l.y0 - q.y1 <= 1.2 * l.h && l.y0 >= q.y0 && (Math.min(q.x1, l.x1) > Math.max(q.x0, l.x0) || Math.abs(q.x0 - l.x0) <= 4 * l.h));
+      if (b) { b.n += l.n; b.x0 = Math.min(b.x0, l.x0); b.x1 = Math.max(b.x1, l.x1); b.y1 = Math.max(b.y1, l.y1); b.hs.push(...l.hs); }
+      else blocks.push({ x0: l.x0, x1: l.x1, y0: l.y0, y1: l.y1, n: l.n, hs: l.hs.slice() });
+    }
+    let best = null;
+    for (const b of blocks) {
+      if (b.n < 6) continue;
+      const H = b.hs.slice().sort((p, q) => p - q)[b.hs.length >> 1];
+      // 둘레 종이 밝기(바깥 고리, 글씨 후보 화소 제외)의 75백분위와 글씨 평균 비교
+      const ox0 = Math.max(0, Math.round(b.x0 - 1.5 * H)), ox1 = Math.min(sw, Math.round(b.x1 + 1.5 * H) + 1);
+      const oy0 = Math.max(0, Math.round(b.y0 - 1.5 * H)), oy1 = Math.min(bh, Math.round(b.y1 + 1.5 * H) + 1);
+      const ring = [];
+      let ts = 0, tn = 0;
+      for (let y = oy0; y < oy1; y++) for (let x = ox0; x < ox1; x++) {
+        const t = y * sw + x, inner = x >= b.x0 - 0.4 * H && x <= b.x1 + 0.4 * H && y >= b.y0 - 0.4 * H && y <= b.y1 + 0.4 * H;
+        if (cand[t]) { if (inner) { ts += Y[t]; tn++; } }
+        else if (!inner) ring.push(Y[t]);
+      }
+      if (!ring.length || !tn) continue;
+      ring.sort((p, q) => p - q);
+      // 더 넓은 둘레(글자 높이 5배)의 90백분위도 본다: 검은 바탕 흰 글씨 표지는 가까운 고리가 검은 바탕이라 종이 밝기를 못 잰다
+      // (시험: 목차 쪽을 뒤집어 'PART 03' 표지를 아래로 두면 가까운 고리만으로는 워터마크로 잘못 봄)
+      const wide = [];
+      const wx0 = Math.max(0, Math.round(b.x0 - 5 * H)), wx1 = Math.min(sw, Math.round(b.x1 + 5 * H) + 1);
+      const wy0 = Math.max(0, Math.round(b.y0 - 5 * H)), wy1 = Math.min(bh, Math.round(b.y1 + 5 * H) + 1);
+      for (let y = wy0; y < wy1; y += 2) for (let x = wx0; x < wx1; x += 2) if (!cand[y * sw + x]) wide.push(Y[y * sw + x]);
+      wide.sort((p, q) => p - q);
+      const P = Math.max(ring[Math.floor(ring.length * 0.75)], wide.length ? wide[Math.floor(wide.length * 0.9)] : 0), T = ts / tn;
+      if (T - P < 30) continue;
+      if (!best || b.n > best.b.n) best = { b, H, P };
+    }
+    if (!best) return null;
+    // 원본 해상도 마스크: 상자 안에서 밝은 무채색 화소(종이보다 20 이상 밝고 200 이상)를 글자 높이의 45%만큼 넓힌다
+    // (글씨 가장자리의 번진 화소와 그림자 — 시험 사진(글자 높이 35화소)에서 그림자는 진한 테두리 2~3화소 바깥으로
+    // 종이보다 8쯤 어두운 옅은 그림자가 15화소 안팎까지 퍼져, 18%만 넓히면 글자 꼴의 얼룩이 남았다)
+    const { b, H, P } = best, Hf = H / k, r = Math.max(2, Math.round(0.45 * Hf));
+    const X0 = Math.max(0, Math.floor((b.x0 - 0.6 * H) / k) - r), X1 = Math.min(w, Math.ceil((b.x1 + 1 + 0.6 * H) / k) + r);
+    const Y0 = Math.max(0, Math.floor((b.y0 + ys0 - 0.6 * H) / k) - r), Y1 = Math.min(h, Math.ceil((b.y1 + ys0 + 1 + 0.6 * H) / k) + r);
+    const mw = X1 - X0, mh = Y1 - Y0, thr = Math.max(200, P + 20);
+    let m = new Uint8Array(mw * mh);
+    for (let y = 0; y < mh; y++) for (let x = 0; x < mw; x++) {
+      const i = ((Y0 + y) * w + X0 + x) * 4, rr = rgba[i], g = rgba[i + 1], bb = rgba[i + 2];
+      if (0.299 * rr + 0.587 * g + 0.114 * bb >= thr && Math.max(rr, g, bb) - Math.min(rr, g, bb) <= 40) m[y * mw + x] = 1;
+    }
+    // 넓히기(가로·세로 따로 — 정사각 넓히기)
+    const dilate = (src, rr) => {
+      const tmp = new Uint8Array(mw * mh), out = new Uint8Array(mw * mh);
+      for (let y = 0; y < mh; y++) { let last = -1e9; for (let x = 0; x < mw; x++) { if (src[y * mw + x]) last = x; if (x - last <= rr) tmp[y * mw + x] = 1; } last = 1e9; for (let x = mw - 1; x >= 0; x--) { if (src[y * mw + x]) last = x; if (last - x <= rr) tmp[y * mw + x] = 1; } }
+      for (let x = 0; x < mw; x++) { let last = -1e9; for (let y = 0; y < mh; y++) { if (tmp[y * mw + x]) last = y; if (y - last <= rr) out[y * mw + x] = 1; } last = 1e9; for (let y = mh - 1; y >= 0; y--) { if (tmp[y * mw + x]) last = y; if (last - y <= rr) out[y * mw + x] = 1; } }
+      return out;
+    };
+    // core: 글자와 바로 붙은 진한 그림자 테두리(시험 사진에서 바깥 2~3화소)까지 — 여기는 어두워도 무조건 지운다
+    const core = dilate(m, Math.max(3, Math.round(0.2 * Hf)));
+    m = dilate(m, r);
+    return { x0: X0, y0: Y0, x1: X1, y1: Y1, mask: m, core, n: b.n, glyphH: Math.round(Hf) };
+  }
+
+  /**
+   * findCameraMark 가 찾은 화소를 둘레 종이 색으로 채운다. 채울 색은 지우지 않는 둘레 화소 가운데 '종이' 화소만의 국소 평균이다
+   * — 글씨·표 선 같은 먹 화소(그 자리 종이 밝기(작은 칸별 75백분위)보다 어두운 화소)를 섞으면 표 선이 번져
+   * 줄무늬가 생겼다(시험 사진: 워터마크 위 표 아래 선). 반환: 채운 화소 수
+   */
+  function eraseMark(rgba, w, h, mk) {
+    const G = Math.max(4, mk.glyphH), mw = mk.x1 - mk.x0;
+    const ex0 = Math.max(0, mk.x0 - 4 * G), ey0 = Math.max(0, mk.y0 - 4 * G), ex1 = Math.min(w, mk.x1 + 4 * G), ey1 = Math.min(h, mk.y1 + 4 * G);
+    const ew = ex1 - ex0, eh = ey1 - ey0;
+    const isM = (X, Yy) => X >= mk.x0 && X < mk.x1 && Yy >= mk.y0 && Yy < mk.y1 && mk.mask[(Yy - mk.y0) * mw + (X - mk.x0)];
+    const isC = (X, Yy) => X >= mk.x0 && X < mk.x1 && Yy >= mk.y0 && Yy < mk.y1 && mk.core && mk.core[(Yy - mk.y0) * mw + (X - mk.x0)];
+    const lum = new Float32Array(ew * eh), msk = new Uint8Array(ew * eh);
+    for (let y = 0; y < eh; y++) for (let x = 0; x < ew; x++) {
+      const i = ((ey0 + y) * w + ex0 + x) * 4;
+      lum[y * ew + x] = 0.299 * rgba[i] + 0.587 * rgba[i + 1] + 0.114 * rgba[i + 2];
+      msk[y * ew + x] = isM(ex0 + x, ey0 + y) ? (isC(ex0 + x, ey0 + y) ? 2 : 1) : 0;
+    }
+    // 칸별 종이 밝기(지우지 않는 화소의 75백분위), 화소가 모자란 칸은 전체 값
+    const B = Math.max(8, Math.round(G / 2)), nbx = Math.ceil(ew / B), nby = Math.ceil(eh / B);
+    const paper = new Float32Array(nbx * nby), all = [];
+    for (let by = 0; by < nby; by++) for (let bx = 0; bx < nbx; bx++) {
+      const v = [];
+      for (let y = by * B; y < Math.min(eh, (by + 1) * B); y++) for (let x = bx * B; x < Math.min(ew, (bx + 1) * B); x++) if (!msk[y * ew + x]) v.push(lum[y * ew + x]);
+      if (v.length >= 10) { v.sort((p, q) => p - q); paper[by * nbx + bx] = v[Math.floor(v.length * 0.75)]; all.push(paper[by * nbx + bx]); } else paper[by * nbx + bx] = -1;
+    }
+    all.sort((p, q) => p - q);
+    const pAll = all.length ? all[all.length >> 1] : 255;
+    for (let t = 0; t < paper.length; t++) if (paper[t] < 0) paper[t] = pAll;
+    const pap = (t) => { const x = t % ew; return paper[Math.floor((t - x) / ew / B) * nbx + Math.floor(x / B)]; };
+    // 먹 화소(종이보다 12 넘게 어두움)와 그 둘레 2화소는 채울 색에 넣지 않는다(표 선 가장자리가 섞여 흑백 보정에서 짧은 줄로 남았음)
+    const ink = new Uint8Array(ew * eh);
+    for (let t = 0; t < ink.length; t++) if (!msk[t] && lum[t] < pap(t) - 12) ink[t] = 1;
+    const near = new Uint8Array(ew * eh);
+    for (let y = 0; y < eh; y++) for (let x = 0; x < ew; x++) if (ink[y * ew + x])
+      for (let dy = -2; dy <= 2; dy++) for (let dx = -2; dx <= 2; dx++) { const xx = x + dx, yy = y + dy; if (xx >= 0 && yy >= 0 && xx < ew && yy < eh) near[yy * ew + xx] = 1; }
+    // 종이 화소의 R·G·B 합·개수 적분 영상(한 번만)
+    const W1 = ew + 1, S = [0, 1, 2, 3].map(() => new Float64Array(W1 * (eh + 1)));
+    for (let y = 0; y < eh; y++) {
+      const a = [0, 0, 0, 0];
+      for (let x = 0; x < ew; x++) {
+        const t = y * ew + x;
+        if (!msk[t] && !near[t]) {
+          const i = ((ey0 + y) * w + ex0 + x) * 4; a[0] += rgba[i]; a[1] += rgba[i + 1]; a[2] += rgba[i + 2]; a[3]++;
+        }
+        const o = (y + 1) * W1 + x + 1, u = y * W1 + x + 1;
+        for (let c = 0; c < 4; c++) S[c][o] = S[c][u] + a[c];
+      }
+    }
+    const sum = (c, x0, y0, x1, y1) => S[c][y1 * W1 + x1] - S[c][y0 * W1 + x1] - S[c][y1 * W1 + x0] + S[c][y0 * W1 + x0];
+    // 글자·진한 그림자 테두리(core)는 모두 지운다. 그 바깥(옅은 그림자 자리)의 뚜렷한 먹(종이보다 35 넘게 어두움 —
+    // 표 선·글씨)은 문서 내용이라 그대로 둔다
+    let todo = [];
+    for (let t = 0; t < msk.length; t++) if (msk[t] === 2 || (msk[t] === 1 && lum[t] >= pap(t) - 35)) todo.push(t);
+    const filled = todo.length, fills = [];
+    for (let Rf = Math.max(4, Math.round(G / 2)); todo.length; Rf *= 2) {
+      const rest = [], big = Rf >= Math.max(ew, eh);
+      for (const t of todo) {
+        const x = t % ew, y = (t - x) / ew;
+        const x0 = Math.max(0, x - Rf), x1 = Math.min(ew, x + Rf + 1), y0 = Math.max(0, y - Rf), y1 = Math.min(eh, y + Rf + 1);
+        const n = sum(3, x0, y0, x1, y1);
+        if (n >= 4) fills.push([t, sum(0, x0, y0, x1, y1) / n, sum(1, x0, y0, x1, y1) / n, sum(2, x0, y0, x1, y1) / n]);
+        else if (big) fills.push([t, pAll, pAll, pAll]);
+        else rest.push(t);
+      }
+      todo = rest;
+    }
+    for (const [t, r, g, b] of fills) {
+      const x = t % ew, y = (t - x) / ew, i = ((ey0 + y) * w + ex0 + x) * 4;
+      rgba[i] = r; rgba[i + 1] = g; rgba[i + 2] = b;
+    }
+    return filled;
+  }
+
+  return { detectQuad, outSize, warp, flatten, polyArea, measureCurl, dispGrid, findCameraMark, eraseMark };
 });

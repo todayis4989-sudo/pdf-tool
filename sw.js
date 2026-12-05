@@ -1,17 +1,17 @@
 /* 오프라인 캐시용 서비스 워커 (tools/gen_sw.py 가 생성 — 직접 고치지 말 것) */
-const VERSION = '1b8a91375b3a';
+const VERSION = '8d34b229b42c';
 const CACHE = 'pdf-tool-' + VERSION;
-const ASSETS = [["./","39cc708f6efe0e65"],
+const ASSETS = [["./","c9723c8da1fe6a55"],
 [".nojekyll","e3b0c44298fc1c14"],
 ["app.css","70840c4049046787"],
-["app.js","9352dc5a649f6784"],
-["imgpdf.js","a5a4b3be960709ee"],
+["app.js","93af40fc0d99bbde"],
+["imgpdf.js","c7718dae321a0d3f"],
 ["licenses.html","066b8178b497e223"],
 ["manifest.webmanifest","d32576db3bc4682f"],
 ["ocrlayer.js","af50f3f823e1cb69"],
 ["pdfcore.js","7ddc49b5301bd6fb"],
 ["preprocess.js","2f651c8d5e0cf68c"],
-["scan.js","0af1f23071787263"],
+["scan.js","52b2d6dff0f5ed80"],
 ["icons/icon-192-maskable.png","65e855f10da21df1"],
 ["icons/icon-192.png","922145854fdc543c"],
 ["icons/icon-512-maskable.png","2129ce9492ef96c6"],
@@ -222,7 +222,7 @@ const ASSETS = [["./","39cc708f6efe0e65"],
 ["lib/tesseract/core/LICENSE","c6596eb7be8581c1"],
 ["lib/tesseract/core/tesseract-core-lstm.wasm.js","775a35df6f2ae100"],
 ["lib/tesseract/core/tesseract-core-simd-lstm.wasm.js","9d7c43fb206dc9f4"],
-["index.html","39cc708f6efe0e65"]];
+["index.html","c9723c8da1fe6a55"]];
 
 async function tell(msg) {
   for (const c of await self.clients.matchAll({ includeUncontrolled: true })) c.postMessage(msg);

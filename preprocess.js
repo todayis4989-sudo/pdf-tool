@@ -122,8 +122,11 @@
    *  - 간격 고름: 이미 이은 점들의 간격 중앙값의 0.6~1.6배, 끝난 뒤 변동계수 ≤ 0.35
    * 반환: [{ x0, y0, x1, y1, n, cy, size, dots:[{x0,y0,x1,y1}] }]
    */
-  function findDotLeaders(bin, w, h, dpi) {
-    // 1) 연결 요소(8 방향) — 줄마다 글자 구간(run)을 찾고 윗줄 구간과 이어 붙인다(합집합-찾기)
+  /**
+   * 연결 요소(8 방향) 찾기 — 줄마다 글자 구간(run)을 찾고 윗줄 구간과 이어 붙인다(합집합-찾기).
+   * 돌려주는 값: 요소마다 상자(x0,y0,x1,y1)와 검은 화소 수(a). bin: 0 = 검정.
+   */
+  function components(bin, w, h) {
     let cap = 1 << 16, n = 0;
     let par = new Int32Array(cap), X0 = new Int32Array(cap), Y0 = new Int32Array(cap), X1 = new Int32Array(cap), Y1 = new Int32Array(cap), A = new Int32Array(cap);
     const grow = () => {
@@ -158,16 +161,36 @@
       }
       prev = cur;
     }
+    // 1~2화소짜리 티끌은 뺀다(점선 점·글자 조각보다 작음. 잡음 많은 쪽에서 메모리를 아낀다)
+    const out = [];
+    for (let i = 0; i < n; i++) if (par[i] === i && X1[i] > X0[i] && Y1[i] > Y0[i]) out.push({ x0: X0[i], y0: Y0[i], x1: X1[i], y1: Y1[i], a: A[i] });
+    return out;
+  }
+
+  /**
+   * 글자 크기의 검은 덩어리만 고른다(빠진 글줄 찾기용). 글자 높이 0.5~12mm, 폭 25mm 이하,
+   * 가늘고 긴 선(폭이 높이의 8배 넘음)과 표 테두리 같은 큰 덩어리는 뺀다.
+   */
+  function textBoxes(comps, dpi) {
+    const mm = dpi / 25.4;
+    const minH = 0.5 * mm, maxH = 12 * mm, maxW = 25 * mm;
+    return comps.filter((c) => {
+      const bw = c.x1 - c.x0 + 1, bh = c.y1 - c.y0 + 1;
+      return bh >= minH && bh <= maxH && bw <= maxW && bw <= 8 * bh;
+    });
+  }
+
+  function findDotLeaders(bin, w, h, dpi, comps) {
+    comps = comps || components(bin, w, h);
     // 2) 점 후보
     const mm = dpi / 25.4;
     const minD = Math.max(2, Math.round(0.12 * mm)), maxD = Math.max(minD + 2, Math.round(1.4 * mm)), maxGap = 4 * mm;
     const cand = [];
-    for (let i = 0; i < n; i++) {
-      if (par[i] !== i) continue;
-      const bw = X1[i] - X0[i] + 1, bh = Y1[i] - Y0[i] + 1;
+    for (const c of comps) {
+      const bw = c.x1 - c.x0 + 1, bh = c.y1 - c.y0 + 1;
       if (bw < minD || bh < minD || bw > maxD || bh > maxD) continue;
-      if (Math.max(bw, bh) > 2 * Math.min(bw, bh) || A[i] < 0.4 * bw * bh) continue;
-      cand.push({ x0: X0[i], y0: Y0[i], x1: X1[i], y1: Y1[i], cx: (X0[i] + X1[i]) / 2, cy: (Y0[i] + Y1[i]) / 2, s: (bw + bh) / 2, a: A[i], used: false });
+      if (Math.max(bw, bh) > 2 * Math.min(bw, bh) || c.a < 0.4 * bw * bh) continue;
+      cand.push({ x0: c.x0, y0: c.y0, x1: c.x1, y1: c.y1, cx: (c.x0 + c.x1) / 2, cy: (c.y0 + c.y1) / 2, s: (bw + bh) / 2, a: c.a, used: false });
     }
     cand.sort((a, b) => a.cx - b.cx);
     // 높이 띠별로 나눠 두고(띠 안은 x 순), 이웃 점은 위아래 띠까지 찾는다
@@ -233,5 +256,5 @@
     return chains;
   }
 
-  return { toGray, median3, adaptive, shrink, estimateSkew, findDotLeaders };
+  return { toGray, median3, adaptive, shrink, estimateSkew, components, textBoxes, findDotLeaders };
 });

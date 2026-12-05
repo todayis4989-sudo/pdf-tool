@@ -525,6 +525,8 @@ function pageText(lines) {
 
 /* ---------- 인식 결과 고치기 ---------- */
 const LOW_CONF = 70, MAX_CROPS = 600;
+// 빠진 글줄을 다시 읽었을 때 넣는 기준(줄의 낱말 평균 신뢰도 %). 그림·잡티를 글자로 잘못 넣지 않도록 높게 둔다
+const MISS_CONF = 75;
 let ocrState = null;
 
 /** 고치기 화면에 보여 줄 원본 줄 사진(앞뒤 여백 포함, 그 줄은 주황 테두리) → JPEG Blob */
@@ -764,7 +766,10 @@ function findLeaders(src, dpi) {
   const w = src.width, h = src.height;
   const P = window.Preprocess;
   const g = P.toGray(src.getContext('2d').getImageData(0, 0, w, h).data, w, h);
-  return P.findDotLeaders(P.adaptive(g, w, h), w, h, dpi);
+  const bin = P.adaptive(g, w, h);
+  const comps = P.components(bin, w, h);
+  // 점선과 함께, 빠진 글줄 찾기에 쓸 글자 크기 덩어리도 돌려준다(연결 요소는 한 번만 구함)
+  return { chains: P.findDotLeaders(bin, w, h, dpi, comps), boxes: P.textBoxes(comps, dpi) };
 }
 /** 점선의 점들을 흰색으로 지운다. 되살릴 수 있게 지운 자리의 원래 그림을 돌려준다 */
 function eraseLeaders(src, chains) {
@@ -940,7 +945,7 @@ $('#ocrRun').addEventListener('click', () => {
       // 시간도 몇 배 걸린다(시험으로 확인). 인식용 그림에서 점선을 먼저 지우고 읽은 뒤, 점선이 있던 행은 따로 다시 읽는다.
       $('#busySub').textContent = `${stage} · 점선 찾는 중`;
       await step(nextFrame());
-      const leaders = findLeaders(base, ocrDpi);
+      const { chains: leaders, boxes: inkBoxes } = findLeaders(base, ocrDpi);
       const leaderSaved = eraseLeaders(base, leaders);
 
       await step(w.setParameters({ user_defined_dpi: String(Math.round(ocrDpi)), tessedit_pageseg_mode: '3' }));
@@ -968,6 +973,8 @@ $('#ocrRun').addEventListener('click', () => {
       }
       // 띄어쓰기는 잡음 제거 전 줄 목록 기준으로 맞춘다(문장 텍스트와 줄 수가 같아야 하므로)
       L.applySpacing(lines, res.data.text);
+      const dbg = (what) => { if (window.__ocrDebug) window.__ocrDebug.push({ page: i + 1, what, lines: lines.map((l) => ({ t: L.lineText(l), b: l.bbox && [l.bbox.x0, l.bbox.y0, l.bbox.x1, l.bbox.y1].map(Math.round), c: Math.round(L.meanConf([l])) })) }); }; // 시험용 기록(평소엔 없음)
+      dbg('1차');
       // 표의 항목명 칸처럼 위아래로 쌓인 글자를 tesseract 가 세로쓰기 한 줄로 묶어 엉뚱하게 읽는 경우가 있다.
       // 그 영역만 잘라 '한 덩어리 가로쓰기'(PSM 6)로 다시 읽고, 낱말 평균 신뢰도가 더 높으면 바꾼다.
       let vertNote = '';
@@ -1018,6 +1025,48 @@ $('#ocrRun').addEventListener('click', () => {
         }
         await step(w.setParameters({ tessedit_pageseg_mode: '3' }));
       }
+      // 조각난 글줄 다시 읽기: 한 줄이 여러 줄로 쪼개지고 글자 하나가 위아래로 갈린 행만, 행 전체를 한 줄(PSM 7)로 다시 읽어
+      // 평균 신뢰도가 70% 이상이고 원래 조각들보다 낮지 않으며 글자를 크게 잃지 않을 때 바꾼다.
+      let fragNote = '';
+      const frags = L.fragmentedRows(lines);
+      if (frags.length) {
+        $('#busySub').textContent = `${i + 1}쪽 · 조각난 줄 ${frags.length}개 다시 읽기`;
+        await step(w.setParameters({ tessedit_pageseg_mode: '7' }));
+        let fixed = 0;
+        const chars = (ls) => ls.reduce((a, l) => a + L.lineText(l).replace(/\s/g, '').length, 0);
+        for (const g of frags) {
+          const nl = await step(rereadRegion(w, base, g.bbox, 0.3 * g.H, 0.25 * g.H, track));
+          if (!nl.length || L.meanConf(nl) < 70 || L.meanConf(nl) < L.meanConf(g.lines) - 2 || chars(nl) < 0.8 * chars(g.lines)) continue;
+          const out = [];
+          let put = false;
+          for (const l of lines) {
+            if (!g.lines.includes(l)) out.push(l);
+            else if (!put) { out.push(...nl); put = true; }
+          }
+          lines = out; fixed++;
+        }
+        await step(w.setParameters({ tessedit_pageseg_mode: '3' }));
+        if (fixed) fragNote = ` · 조각난 줄 ${fixed}개 다시 읽음`;
+      }
+      // 빠진 글줄 다시 읽기: tesseract 가 글줄을 통째로 빠뜨리는 경우가 있다(글줄이 드문드문한 쪽에서 시험으로 확인 —
+      // 빠진 줄은 신뢰도 표시도 없어 고치기 화면에도 안 나온다). 인식된 줄 밖에 글자 크기 덩어리가 줄지어 남아 있으면
+      // 그 영역만 '한 덩어리 글'(PSM 6)로 다시 읽고, 충분히 믿을 만한 줄만 읽는 순서 자리에 넣는다.
+      let missNote = '';
+      const miss = L.missedRegions(lines, inkBoxes, leaders, 0.8 * ocrDpi / 25.4);
+      if (miss.length) {
+        $('#busySub').textContent = `${i + 1}쪽 · 빠진 듯한 곳 ${miss.length}개 다시 읽기`;
+        await step(w.setParameters({ tessedit_pageseg_mode: '6' }));
+        let got = 0;
+        for (const m of miss) {
+          const nl = L.dropCovered(await step(rereadRegion(w, base, m.bbox, 0.6 * m.H, 0.4 * m.H, track)), lines)
+            .filter((l) => L.meanConf([l]) >= MISS_CONF && /[가-힣A-Za-z0-9]{2}/.test(L.lineText(l)));
+          for (const l of nl) L.insertLine(lines, l);
+          got += nl.length;
+        }
+        await step(w.setParameters({ tessedit_pageseg_mode: '3' }));
+        if (got) missNote = ` · 빠진 줄 ${got}개 다시 읽어 넣음`;
+      }
+      dbg('다시 읽기 뒤');
       restoreLeaders(base, leaderSaved);
       if (leaders.length) {
         const li = L.insertLeaders(lines, leaders);
@@ -1028,14 +1077,15 @@ $('#ocrRun').addEventListener('click', () => {
       lines = L.mergeFragments(lines);
       const dn = L.dropNoise(lines);
       lines = dn.lines;
+      dbg('최종');
       if (dn.removed.length) noiseDropped.push(`${i + 1}쪽 ${dn.removed.length}개(${dn.removed.join(' ')})`);
       // 글자 방향 = 쪽 이미지의 가로 방향. 낱말마다 자기 기준선 위치에서 시작한다
       // (기울어진 줄을 회전 글자로 쓰는 것보다 여러 보기 프로그램에서 줄을 바르게 읽음 — 시험으로 확인).
       const o0 = vp.convertToPdfPoint(0, 0), o1 = vp.convertToPdfPoint(1, 0);
       const ol = Math.hypot(o1[0] - o0[0], o1[1] - o0[1]);
       const dir = [(o1[0] - o0[0]) / ol, (o1[1] - o0[1]) / ol];
-      // 쪽 신뢰도: 세로줄·점선 줄을 다시 읽었으면 바뀐 뒤의 낱말 신뢰도 평균, 아니면 tesseract 의 쪽 신뢰도
-      const conf = Math.round(vertNote || leaderNote ? L.meanConf(lines) : res.data.confidence || 0);
+      // 쪽 신뢰도: 세로줄·점선 줄·조각난 줄·빠진 줄을 다시 읽었으면 바뀐 뒤의 낱말 신뢰도 평균, 아니면 tesseract 의 쪽 신뢰도
+      const conf = Math.round(vertNote || leaderNote || fragNote || missNote ? L.meanConf(lines) : res.data.confidence || 0);
       // 고치기 화면용: 신뢰도 낮은 낱말이 있는 줄은 원본 줄 사진을 잘라 둔다(인식에 쓴 그림에서, 메모리 보호로 최대 MAX_CROPS 줄)
       for (const l of lines) {
         l.origWords = l.words;
@@ -1043,7 +1093,7 @@ $('#ocrRun').addEventListener('click', () => {
           if (cropCount < MAX_CROPS) { l.crop = await step(cropLine(base, l)); cropCount++; } else cropSkipped++;
         }
       }
-      badge.title = `인식 해상도 ${Math.round(ocrDpi)} DPI` + (dpiNote ? ` (${dpiNote})` : '') + skewNote + ` · 채택: ${pass} 이미지` + vertNote + leaderNote;
+      badge.title = `인식 해상도 ${Math.round(ocrDpi)} DPI` + (dpiNote ? ` (${dpiNote})` : '') + skewNote + ` · 채택: ${pass} 이미지` + vertNote + leaderNote + fragNote + missNote;
       card.querySelector('.meta').textContent = badge.title; // 휴대폰에서는 title 이 안 보이므로 본문에도 표시
       const pd = { page: i + 1, index: i, lines, toPdf, dir, conf, card, badge, dpi: Math.round(ocrDpi) };
       renderPageResult(pd);

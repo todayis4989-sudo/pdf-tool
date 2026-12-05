@@ -242,6 +242,132 @@
    *  - 신뢰도 80% 미만
    * 반환: { lines, removed: [글자] }
    */
+  /**
+   * 빠진 글줄 찾기: tesseract 가 글줄을 통째로 빠뜨리는 경우가 있다(글줄이 드문드문한 쪽에서 시험으로 확인).
+   * 인식된 줄 상자(조금 넓힘)와 점선 밖에 남은 글자 크기 덩어리(boxes)를 가로로 이어 묶어 돌려준다.
+   * 덩어리 3개 이상, 폭이 글자 높이의 2배 이상, 글자 높이 minH 이상인 묶음만. 많으면 큰 것부터 max 개.
+   */
+  function missedRegions(lines, boxes, chains, minH, max = 40) {
+    const R = lines.filter((l) => l.bbox).map((l) => {
+      const H = l.bbox.y1 - l.bbox.y0;
+      return { x0: l.bbox.x0 - 0.3 * H, x1: l.bbox.x1 + 0.3 * H, y0: l.bbox.y0 - 0.25 * H, y1: l.bbox.y1 + 0.25 * H };
+    });
+    for (const c of chains || []) R.push({ x0: c.x0 - c.size, x1: c.x1 + c.size, y0: c.y0 - c.size, y1: c.y1 + c.size });
+    const inside = (b) => {
+      const cx = (b.x0 + b.x1) / 2, cy = (b.y0 + b.y1) / 2;
+      for (const r of R) if (cx >= r.x0 && cx <= r.x1 && cy >= r.y0 && cy <= r.y1) return true;
+      return false;
+    };
+    const un = boxes.filter((b) => !inside(b)).sort((a, b) => a.x0 - b.x0);
+    if (!un.length) return [];
+    const Hmax = Math.max(...un.map((b) => b.y1 - b.y0 + 1));
+    // 가로로 잇기: 위아래가 겹치거나 아주 가깝고(0.2H), 왼쪽 묶음 끝에서 1.5H 안에 있으면 같은 묶음
+    const done = [];
+    let act = [];
+    for (const b of un) {
+      const h = b.y1 - b.y0 + 1;
+      act = act.filter((c) => { if (c.x1 < b.x0 - 1.5 * Hmax) { done.push(c); return false; } return true; });
+      let best = null, bg = Infinity;
+      for (const c of act) {
+        const H = Math.max(c.H, h);
+        if (Math.max(c.y0, b.y0) - Math.min(c.y1, b.y1) > 0.2 * H) continue;
+        const g = b.x0 - c.x1;
+        if (g > 1.5 * H) continue;
+        if (g < bg) { bg = g; best = c; }
+      }
+      if (best) {
+        best.x0 = Math.min(best.x0, b.x0); best.y0 = Math.min(best.y0, b.y0);
+        best.x1 = Math.max(best.x1, b.x1); best.y1 = Math.max(best.y1, b.y1);
+        best.H = Math.max(best.H, h); best.n++;
+      } else act.push({ x0: b.x0, y0: b.y0, x1: b.x1, y1: b.y1, H: h, n: 1 });
+    }
+    let cl = done.concat(act);
+    if (cl.length > 4000) return []; // 잡음이 아주 많은 쪽: 하지 않는다
+    // 겹치거나 맞닿은 묶음 합치기(위아래 자모가 따로 묶인 경우 등)
+    for (let changed = true; changed;) {
+      changed = false;
+      outer: for (let i = 0; i < cl.length; i++) {
+        const a = cl[i];
+        for (let j = i + 1; j < cl.length; j++) {
+          const b = cl[j], H = Math.max(a.H, b.H);
+          if (b.x0 > a.x1 + 0.5 * H || a.x0 > b.x1 + 0.5 * H || b.y0 > a.y1 + 0.1 * H || a.y0 > b.y1 + 0.1 * H) continue;
+          a.x0 = Math.min(a.x0, b.x0); a.y0 = Math.min(a.y0, b.y0); a.x1 = Math.max(a.x1, b.x1); a.y1 = Math.max(a.y1, b.y1);
+          a.H = H; a.n += b.n;
+          cl.splice(j, 1); changed = true;
+          break outer;
+        }
+      }
+    }
+    cl = cl.filter((c) => c.n >= 3 && c.H >= minH && c.x1 - c.x0 >= 2 * c.H);
+    cl.sort((a, b) => b.n - a.n);
+    return cl.slice(0, max).map((c) => ({ bbox: { x0: c.x0, y0: c.y0, x1: c.x1, y1: c.y1 }, H: c.H, n: c.n }));
+  }
+
+  /**
+   * 조각난 글줄 찾기: 한 글줄을 tesseract 가 여러 줄로 쪼개고, 그 사이 글자 하나를 위아래 두 조각으로 갈라 읽는 경우가 있다
+   * (예: '번호는 444' 의 '는' → '느' + '는', 시험으로 확인). 서로 맞닿은(가로 간격 ≤ 큰 쪽 높이) 줄들 가운데
+   * 글자 높이 범위가 절반 이상 겹치는 것을 한 행으로 묶고, 그 안에 키가 작은 조각(행 높이의 75% 미만)이 있는 행만 돌려준다.
+   * 작은 조각이 없으면 mergeFragments 가 잇는다.
+   */
+  function fragmentedRows(lines) {
+    const ls = lines.filter((l) => l.bbox && l.words.length);
+    const H = (l) => l.bbox.y1 - l.bbox.y0;
+    const par = ls.map((_, k) => k);
+    const find = (a) => { while (par[a] !== a) a = par[a] = par[par[a]]; return a; };
+    for (let a = 0; a < ls.length; a++) for (let b = a + 1; b < ls.length; b++) {
+      const A = ls[a].bbox, B = ls[b].bbox, hm = Math.max(H(ls[a]), H(ls[b]));
+      const gx = Math.max(A.x0, B.x0) - Math.min(A.x1, B.x1);
+      if (gx > hm) continue;
+      const ov = Math.min(A.y1, B.y1) - Math.max(A.y0, B.y0);
+      if (ov < 0.5 * Math.min(H(ls[a]), H(ls[b]))) continue;
+      par[find(b)] = find(a);
+    }
+    const groups = new Map();
+    ls.forEach((l, k) => { const r = find(k); if (!groups.has(r)) groups.set(r, []); groups.get(r).push(l); });
+    const out = [];
+    for (const g of groups.values()) {
+      if (g.length < 2) continue;
+      const bb = { x0: Math.min(...g.map((l) => l.bbox.x0)), y0: Math.min(...g.map((l) => l.bbox.y0)), x1: Math.max(...g.map((l) => l.bbox.x1)), y1: Math.max(...g.map((l) => l.bbox.y1)) };
+      const rh = bb.y1 - bb.y0;
+      if (!g.some((l) => H(l) < 0.75 * rh)) continue;
+      out.push({ lines: g, bbox: bb, H: rh });
+    }
+    return out;
+  }
+
+  /** 새로 읽은 줄들에서 이미 있는 줄 상자 안에 든 낱말을 뺀다(다시 읽은 영역에 이웃 줄이 걸친 경우). 빈 줄은 버린다 */
+  function dropCovered(nl, lines) {
+    const R = lines.filter((l) => l.bbox).map((l) => l.bbox);
+    const out = [];
+    for (const l of nl) {
+      const words = l.words.filter((w) => {
+        const cx = (w.bbox.x0 + w.bbox.x1) / 2, cy = (w.bbox.y0 + w.bbox.y1) / 2;
+        return !R.some((r) => cx >= r.x0 && cx <= r.x1 && cy >= r.y0 && cy <= r.y1);
+      });
+      if (!words.length) continue;
+      if (words.length === l.words.length) { out.push(l); continue; }
+      out.push({ ...l, words, bbox: {
+        x0: Math.min(...words.map((w) => w.bbox.x0)), y0: Math.min(...words.map((w) => w.bbox.y0)),
+        x1: Math.max(...words.map((w) => w.bbox.x1)), y1: Math.max(...words.map((w) => w.bbox.y1)) } });
+    }
+    return out;
+  }
+
+  /** 줄을 읽는 순서에 맞는 자리에 넣는다: 가로로 겹치는 줄 가운데 바로 위 줄 다음(없으면 바로 아래 줄 앞, 그것도 없으면 y 순) */
+  function insertLine(lines, nl) {
+    const cy = (nl.bbox.y0 + nl.bbox.y1) / 2;
+    let above = -1, below = -1;
+    lines.forEach((l, k) => {
+      if (!l.bbox || l.bbox.x1 < nl.bbox.x0 || l.bbox.x0 > nl.bbox.x1) return;
+      const ly = (l.bbox.y0 + l.bbox.y1) / 2;
+      if (ly <= cy && (above < 0 || ly > (lines[above].bbox.y0 + lines[above].bbox.y1) / 2)) above = k;
+      if (ly > cy && (below < 0 || ly < (lines[below].bbox.y0 + lines[below].bbox.y1) / 2)) below = k;
+    });
+    let at = above >= 0 ? above + 1 : below >= 0 ? below : lines.findIndex((l) => l.bbox && l.bbox.y0 > cy);
+    if (at < 0) at = lines.length;
+    lines.splice(at, 0, nl);
+  }
+
   function dropNoise(lines) {
     const hs = lines.filter((l) => l.words.length >= 2 && l.bbox).map((l) => l.bbox.y1 - l.bbox.y0).sort((a, b) => a - b);
     if (!hs.length) return { lines, removed: [] };
@@ -402,5 +528,5 @@
     return count;
   }
 
-  return { FontSet, linesFromBlocks, findVertical, leaderRows, mapLines, insertLeaders, offsetLines, meanConf, baseFn, textHeight, mergeFragments, dropNoise, applySpacing, qualityScore, lineText, addTextLayer };
+  return { FontSet, linesFromBlocks, findVertical, leaderRows, mapLines, insertLeaders, missedRegions, fragmentedRows, dropCovered, insertLine, offsetLines, meanConf, baseFn, textHeight, mergeFragments, dropNoise, applySpacing, qualityScore, lineText, addTextLayer };
 });

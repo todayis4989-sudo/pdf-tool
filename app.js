@@ -596,22 +596,45 @@ function renderPageResult(pd) {
 }
 
 /** 검색 가능한 PDF·텍스트 파일을 만들어 결과 화면에 보여 준다(처음 인식 뒤, 고친 뒤 모두) */
+/** 쪽 번호 목록(0부터) → '12-13' · '5,8,10-12' 꼴. 너무 길면 '5-120(30쪽)' */
+function pageLabel(idx) {
+  const parts = [];
+  for (let k = 0; k < idx.length;) {
+    let e = k;
+    while (e + 1 < idx.length && idx[e + 1] === idx[e] + 1) e++;
+    parts.push(e > k ? `${idx[k] + 1}-${idx[e] + 1}` : `${idx[k] + 1}`);
+    k = e + 1;
+  }
+  const s = parts.join(',');
+  return s.length <= 40 ? s : `${idx[0] + 1}-${idx[idx.length - 1] + 1}(${idx.length}쪽)`;
+}
+
 async function finishOcr(st, head) {
-  const doc = await PDFDocument.load(st.src.bytes, { updateMetadata: false });
+  // 원본 파일은 건드리지 않는다. 원본 바이트를 읽어 새 PDF 를 만든다.
+  // 일부 쪽만 인식했으면 그 쪽들만 새 문서로 옮긴다(쪼개기와 같은 무손실 복사: 쪽의 이미지·글꼴 데이터를 그대로 복사).
+  const src = await PDFDocument.load(st.src.bytes, { updateMetadata: false });
+  const idx = st.results.map((r) => r.page - 1);
+  const whole = idx.length === src.getPageCount() && idx.every((v, k) => v === k);
+  let doc = src;
+  if (!whole) {
+    doc = await PDFDocument.create({ updateMetadata: false });
+    (await doc.copyPages(src, idx)).forEach((p) => doc.addPage(p));
+  }
   doc.registerFontkit(window.fontkit);
   const fonts = new L.FontSet(doc, await getFonts());
   let added = 0;
   const pds = st.results.filter((r) => !r.skipped);
-  for (const pd of pds) added += await L.addTextLayer(doc.getPage(pd.index), effLines(pd), pd.toPdf, fonts, { dir: pd.dir });
+  for (const pd of pds) added += await L.addTextLayer(doc.getPage(whole ? pd.index : idx.indexOf(pd.index)), effLines(pd), pd.toPdf, fonts, { dir: pd.dir });
   const outBytes = await doc.save();
 
-  const base = st.src.name.replace(/\.pdf$/i, '');
+  const base = st.src.name.replace(/\.pdf$/i, '') + (whole ? '' : `_p${pageLabel(idx)}`);
   const fullText = st.results.map((r) => `===== ${r.page}쪽 =====\n` + (r.skipped ? '(기존 글자 있음 · 건너뜀)\n' : r.text)).join('\n');
   const txtBytes = new TextEncoder().encode('\ufeff' + fullText);
   const avg = pds.length ? Math.round(pds.reduce((a, r) => a + r.conf, 0) / pds.length) : 0;
   const lows = pds.reduce((a, r) => a + r.low, 0);
   const items = reviewItems(st);
-  let extra = '';
+  let extra = `<p class="hint">원본 파일은 그대로 두었습니다. ` + (whole ? `글자층을 넣은 새 파일(${esc(base)}_OCR.pdf)을 만들었습니다.</p>`
+    : `인식한 ${idx.length}쪽(${pageLabel(idx)}쪽)만 담은 새 파일(${esc(base)}_OCR.pdf)을 만들었습니다. 쪽은 무손실로 옮겼습니다.</p>`);
   if (lows) extra += `<p class="warn">※ 신뢰도 70% 미만 낱말 ${lows}곳은 아래 쪽별 결과에 <mark>주황색</mark>으로 표시했습니다. 아래 <b>[확인 필요한 줄 고치기]</b>로 원본 사진을 보며 바로 고칠 수 있습니다.</p>`;
   const lowPages = pds.filter((r) => r.conf < 65).map((r) => r.page);
   if (lowPages.length) extra += `<p class="warn">※ ${lowPages.join(', ')}쪽은 신뢰도가 낮습니다. 손글씨이거나 글씨가 흐린 경우로 보입니다. 이 인식 엔진(Tesseract)은 인쇄된 글자용이라 손글씨는 거의 읽지 못합니다(Tesseract 공식 FAQ). 손글씨는 [확인 필요한 줄 고치기]로 직접 적어 넣으세요.</p>`;
@@ -686,6 +709,79 @@ function openFixer(st) {
   ta.onkeydown = (e) => { if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); $('#fixNext').click(); } };
   ed.hidden = false;
   show();
+}
+
+/** 쪽 그림의 한 영역만 잘라 다시 인식(PSM 은 부르는 쪽에서 정함) → 쪽 좌표의 줄 목록 */
+async function rereadRegion(w, src, bb, padX, padY, track) {
+  const x0 = Math.max(0, Math.floor(bb.x0 - padX)), y0 = Math.max(0, Math.floor(bb.y0 - padY));
+  const x1 = Math.min(src.width, Math.ceil(bb.x1 + padX)), y1 = Math.min(src.height, Math.ceil(bb.y1 + padY));
+  const c = track(document.createElement('canvas'));
+  c.width = Math.max(1, x1 - x0); c.height = Math.max(1, y1 - y0);
+  const cx = c.getContext('2d', { alpha: false });
+  cx.fillStyle = '#fff'; cx.fillRect(0, 0, c.width, c.height);
+  cx.drawImage(src, x0, y0, c.width, c.height, 0, 0, c.width, c.height);
+  const r = await w.recognize(c, {}, { text: true, blocks: true });
+  c.width = c.height = 0;
+  const ls = L.linesFromBlocks(r.data.blocks);
+  L.applySpacing(ls, r.data.text);
+  return L.offsetLines(ls, x0, y0);
+}
+
+/**
+ * 점선 있는 줄 다시 읽기: 영역에서 점선 구간(cuts)을 잘라 내고 남은 부분(제목·쪽 번호)을 gap 만큼 띄워 이어 붙여 읽는다
+ * (읽을 그림이 짧아져 빠르다). 찾은 좌표는 원래 쪽 좌표로 되돌린다. PSM 은 부르는 쪽에서 정함.
+ */
+async function rereadStitched(w, src, bb, cuts, gap, track) {
+  const x0 = Math.max(0, Math.floor(bb.x0)), y0 = Math.max(0, Math.floor(bb.y0));
+  const x1 = Math.min(src.width, Math.ceil(bb.x1)), y1 = Math.min(src.height, Math.ceil(bb.y1));
+  const keep = [];
+  let x = x0;
+  for (const [a, b] of cuts.slice().sort((p, q) => p[0] - q[0])) {
+    const ca = Math.max(x0, Math.floor(a)), cb = Math.min(x1, Math.ceil(b));
+    if (ca > x) keep.push([x, ca]);
+    x = Math.max(x, cb);
+  }
+  if (x < x1) keep.push([x, x1]);
+  if (!keep.length || y1 <= y0) return [];
+  const segs = [];
+  let ox = 0;
+  for (const [a, b] of keep) { segs.push({ a, b, ox }); ox += b - a + gap; }
+  const c = track(document.createElement('canvas'));
+  c.width = Math.max(1, Math.round(ox - gap)); c.height = y1 - y0;
+  const cx = c.getContext('2d', { alpha: false });
+  cx.fillStyle = '#fff'; cx.fillRect(0, 0, c.width, c.height);
+  for (const s of segs) cx.drawImage(src, s.a, y0, s.b - s.a, y1 - y0, s.ox, 0, s.b - s.a, y1 - y0);
+  const r = await w.recognize(c, {}, { text: true, blocks: true });
+  c.width = c.height = 0;
+  const ls = L.linesFromBlocks(r.data.blocks);
+  L.applySpacing(ls, r.data.text);
+  const fx = (X) => { let s = segs[0]; for (const t of segs) if (X >= t.ox) s = t; return s.a + Math.min(Math.max(0, X - s.ox), s.b - s.a); };
+  return L.mapLines(ls, fx, (Y) => Y + y0);
+}
+
+/** 점선 이음 찾기(인식용 그림에서) */
+function findLeaders(src, dpi) {
+  const w = src.width, h = src.height;
+  const P = window.Preprocess;
+  const g = P.toGray(src.getContext('2d').getImageData(0, 0, w, h).data, w, h);
+  return P.findDotLeaders(P.adaptive(g, w, h), w, h, dpi);
+}
+/** 점선의 점들을 흰색으로 지운다. 되살릴 수 있게 지운 자리의 원래 그림을 돌려준다 */
+function eraseLeaders(src, chains) {
+  const ctx = src.getContext('2d'), saved = [];
+  for (const c of chains) {
+    // 점 둘레의 번진 흔적까지 지운다(점 크기의 35%, 최소 2px) — 남으면 '_' 따위로 읽혔다(시험으로 확인)
+    const p = Math.max(2, Math.round(0.35 * c.size));
+    const x = Math.max(0, c.x0 - p - 1), y = Math.max(0, c.y0 - p - 1);
+    saved.push({ x, y, img: ctx.getImageData(x, y, Math.min(src.width - x, c.x1 - c.x0 + 2 * p + 3), Math.min(src.height - y, c.y1 - c.y0 + 2 * p + 3)) });
+    ctx.fillStyle = '#fff';
+    for (const d of c.dots) ctx.fillRect(d.x0 - p, d.y0 - p, d.x1 - d.x0 + 1 + 2 * p, d.y1 - d.y0 + 1 + 2 * p);
+  }
+  return saved;
+}
+function restoreLeaders(src, saved) {
+  const ctx = src.getContext('2d');
+  for (const s of saved) ctx.putImageData(s.img, s.x, s.y);
 }
 
 /** 인식용 전처리 이미지(캔버스) 만들기. kind: 'median'(잡음 제거) | 'adaptive'(조명 보정 이진화).
@@ -840,6 +936,13 @@ $('#ocrRun').addEventListener('click', () => {
         }
       }
 
+      // 점선 이음(목차의 ·········): tesseract 가 점 수천 개를 글자로 읽으려다 엉뚱한 글자를 만들고 옆 글자까지 망치며,
+      // 시간도 몇 배 걸린다(시험으로 확인). 인식용 그림에서 점선을 먼저 지우고 읽은 뒤, 점선이 있던 행은 따로 다시 읽는다.
+      $('#busySub').textContent = `${stage} · 점선 찾는 중`;
+      await step(nextFrame());
+      const leaders = findLeaders(base, ocrDpi);
+      const leaderSaved = eraseLeaders(base, leaders);
+
       await step(w.setParameters({ user_defined_dpi: String(Math.round(ocrDpi)), tessedit_pageseg_mode: '3' }));
       // 1차: 그린 그대로 인식
       $('#busySub').textContent = `${stage} · 1차 인식`;
@@ -865,6 +968,62 @@ $('#ocrRun').addEventListener('click', () => {
       }
       // 띄어쓰기는 잡음 제거 전 줄 목록 기준으로 맞춘다(문장 텍스트와 줄 수가 같아야 하므로)
       L.applySpacing(lines, res.data.text);
+      // 표의 항목명 칸처럼 위아래로 쌓인 글자를 tesseract 가 세로쓰기 한 줄로 묶어 엉뚱하게 읽는 경우가 있다.
+      // 그 영역만 잘라 '한 덩어리 가로쓰기'(PSM 6)로 다시 읽고, 낱말 평균 신뢰도가 더 높으면 바꾼다.
+      let vertNote = '';
+      const vf = L.findVertical(lines);
+      if (vf.lines.length) {
+        $('#busySub').textContent = `${i + 1}쪽 · 세로로 묶인 줄 ${vf.lines.length}개 다시 읽기`;
+        await step(w.setParameters({ tessedit_pageseg_mode: '6' }));
+        let nFix = 0;
+        for (const v of vf.lines) {
+          // 여백: 글자 크기(세로줄의 폭) 기준 가로 1자·세로 반 자
+          const cw = Math.max(8, v.bbox.x1 - v.bbox.x0);
+          const nl = await step(rereadRegion(w, base, v.bbox, cw, cw * 0.5, track));
+          if (nl.length && L.meanConf(nl) > L.meanConf([v])) { lines.splice(lines.indexOf(v), 1, ...nl); nFix++; }
+        }
+        await step(w.setParameters({ tessedit_pageseg_mode: '3' }));
+        if (nFix) vertNote = ` · 세로로 묶인 줄 ${nFix}개 가로로 다시 읽음`;
+      }
+      // 점선이 있던 행: 점을 지운 그림에서 행 영역을 '한 줄'(PSM 7)로 다시 읽어 바꿔 끼운다.
+      // (점을 지우면 제목과 쪽 번호 사이가 벌어져 tesseract 가 행을 통째로 빠뜨리거나 쪽 번호를 떼어 놓는다 — 시험으로 확인)
+      let leaderNote = '';
+      if (leaders.length) {
+        const rows = L.leaderRows(lines, leaders);
+        $('#busySub').textContent = `${i + 1}쪽 · 점선 있는 줄 ${rows.length}개 다시 읽기`;
+        await step(w.setParameters({ tessedit_pageseg_mode: '7' }));
+        for (const g of rows) {
+          const nl = await step(rereadStitched(w, base, g.bbox, g.chains.map((c) => [c.x0 - c.size - 2, c.x1 + c.size + 2]), 1.2 * g.H, track));
+          if (!nl.length) continue;
+          if (!g.lines.length) {
+            // tesseract 가 처음에 못 찾은 줄: 충분히 믿을 만하면 위아래 순서에 맞춰 넣는다
+            if (L.meanConf(nl) < 70) continue;
+            const cy = (g.bbox.y0 + g.bbox.y1) / 2;
+            let at = lines.findIndex((l) => l.bbox && l.bbox.y0 > cy);
+            if (at < 0) at = lines.length;
+            lines.splice(at, 0, ...nl);
+            continue;
+          }
+          // 채택 기준: 품질 점수(낱말 신뢰도×글자 수의 합)가 더 높고, 평균 신뢰도가 60% 이상
+          // (처음 인식이 쪽 번호를 빠뜨린 경우 평균 신뢰도만 보면 빠진 쪽이 이겼다 — 시험으로 확인)
+          if (L.meanConf(nl) < 60 || L.qualityScore(nl) < L.qualityScore(g.lines)) continue;
+          // 그 줄들을 빼고, 맨 앞 줄이 있던 자리에 다시 읽은 줄을 넣는다(읽는 순서 유지)
+          const out = [];
+          let put = false;
+          for (const l of lines) {
+            if (!g.lines.includes(l)) out.push(l);
+            else if (!put) { out.push(...nl); put = true; }
+          }
+          lines = out;
+        }
+        await step(w.setParameters({ tessedit_pageseg_mode: '3' }));
+      }
+      restoreLeaders(base, leaderSaved);
+      if (leaders.length) {
+        const li = L.insertLeaders(lines, leaders);
+        lines = li.lines;
+        if (li.count) leaderNote = ` · 점선 ${li.count}개를 점 글자로 바꿈`;
+      }
       // 같은 글줄인데 여러 덩어리로 갈라진 것을 다시 잇는다(안전장치)
       lines = L.mergeFragments(lines);
       const dn = L.dropNoise(lines);
@@ -875,7 +1034,8 @@ $('#ocrRun').addEventListener('click', () => {
       const o0 = vp.convertToPdfPoint(0, 0), o1 = vp.convertToPdfPoint(1, 0);
       const ol = Math.hypot(o1[0] - o0[0], o1[1] - o0[1]);
       const dir = [(o1[0] - o0[0]) / ol, (o1[1] - o0[1]) / ol];
-      const conf = Math.round(res.data.confidence || 0);
+      // 쪽 신뢰도: 세로줄·점선 줄을 다시 읽었으면 바뀐 뒤의 낱말 신뢰도 평균, 아니면 tesseract 의 쪽 신뢰도
+      const conf = Math.round(vertNote || leaderNote ? L.meanConf(lines) : res.data.confidence || 0);
       // 고치기 화면용: 신뢰도 낮은 낱말이 있는 줄은 원본 줄 사진을 잘라 둔다(인식에 쓴 그림에서, 메모리 보호로 최대 MAX_CROPS 줄)
       for (const l of lines) {
         l.origWords = l.words;
@@ -883,7 +1043,7 @@ $('#ocrRun').addEventListener('click', () => {
           if (cropCount < MAX_CROPS) { l.crop = await step(cropLine(base, l)); cropCount++; } else cropSkipped++;
         }
       }
-      badge.title = `인식 해상도 ${Math.round(ocrDpi)} DPI` + (dpiNote ? ` (${dpiNote})` : '') + skewNote + ` · 채택: ${pass} 이미지`;
+      badge.title = `인식 해상도 ${Math.round(ocrDpi)} DPI` + (dpiNote ? ` (${dpiNote})` : '') + skewNote + ` · 채택: ${pass} 이미지` + vertNote + leaderNote;
       card.querySelector('.meta').textContent = badge.title; // 휴대폰에서는 title 이 안 보이므로 본문에도 표시
       const pd = { page: i + 1, index: i, lines, toPdf, dir, conf, card, badge, dpi: Math.round(ocrDpi) };
       renderPageResult(pd);

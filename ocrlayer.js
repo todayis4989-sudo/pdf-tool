@@ -107,6 +107,135 @@
   }
 
   /**
+   * 세로로 묶인 줄 찾기. 표의 항목명 칸처럼 위아래로 쌓인 글자를 tesseract 가 세로쓰기 한 줄로 묶는 일이 있다
+   * (한국어·영어 모델은 가로쓰기용이라 그런 줄은 엉뚱한 글자가 된다 — 사용자 서식에서 확인).
+   * 조건(모두): 줄 상자 높이 > 폭의 1.8배, 높이 > 그 쪽 보통 줄 높이(낱말 2개 이상인 가로줄들의 중앙값)의 2.5배.
+   * 반환 { lines: 세로줄들, med: 보통 줄 높이 }
+   */
+  function findVertical(lines) {
+    const H = (l) => l.bbox.y1 - l.bbox.y0, W = (l) => l.bbox.x1 - l.bbox.x0;
+    const hs = lines.filter((l) => l.bbox && l.words.length >= 2 && W(l) > H(l)).map(H).sort((a, b) => a - b);
+    if (!hs.length) return { lines: [], med: 0 };
+    const med = hs[hs.length >> 1];
+    return { lines: lines.filter((l) => l.bbox && H(l) > 1.8 * W(l) && H(l) > 2.5 * med), med };
+  }
+
+  /** 줄 목록의 좌표를 (dx, dy) 만큼 옮긴다(잘라 읽은 결과를 쪽 좌표로) */
+  function offsetLines(lines, dx, dy) {
+    const mv = (b) => b && { ...b, x0: b.x0 + dx, y0: b.y0 + dy, x1: b.x1 + dx, y1: b.y1 + dy };
+    return lines.map((l) => ({ ...l, bbox: mv(l.bbox), baseline: mv(l.baseline), words: l.words.map((w) => ({ ...w, bbox: mv(w.bbox) })) }));
+  }
+
+  /** 점선과 같은 높이에 있는 줄인가(점 중심이 기준선−1.2×글자높이 ~ 기준선+0.4×글자높이 안) */
+  function onRow(l, c) {
+    if (!l.words.length) return false;
+    const by = baseFn(l)((c.x0 + c.x1) / 2), H = textHeight(l);
+    return c.cy >= by - 1.2 * H && c.cy <= by + 0.4 * H;
+  }
+
+  /**
+   * 점선이 있는 글줄(행) 묶음. 높이가 비슷한 점선끼리(중심 높이 차 ≤ 보통 글자 높이의 60%) 한 행으로 묶고,
+   * 행마다 다시 읽을 영역(bbox)과 그 영역에 들어 있어 바꿔 끼울 기존 줄(lines)을 정한다.
+   *  - 세로: 그 행의 기존 줄과 점선을 덮는 높이(+글자 높이의 35%). 기존 줄이 없으면(tesseract 가 빠뜨림) 점선 높이 기준으로 추정
+   *  - 가로: 기존 줄의 왼쪽 끝(없으면 본문 왼쪽 끝) ~ 점선 끝에서 글자 4개 폭(쪽 번호 자리)까지, 본문 폭 안에서
+   *  - 바꿔 끼울 줄: 가운데 높이가 영역 안이고, 폭의 절반 이상이 영역 안인 줄(보통 줄 높이의 2배 넘는 줄은 제외)
+   * 반환 [{ lines, chains, bbox, H }]
+   */
+  function leaderRows(lines, chains) {
+    const hh = (l) => l.bbox.y1 - l.bbox.y0;
+    const ok = lines.filter((l) => l.bbox && l.words.length);
+    const hs = ok.filter((l) => l.words.length >= 2 && l.bbox.x1 - l.bbox.x0 > hh(l)).map(hh).sort((a, b) => a - b);
+    const med = hs.length ? hs[hs.length >> 1] : Infinity;
+    const ths = ok.filter((l) => l.words.length >= 2 && hh(l) <= 2 * med).map(textHeight).sort((a, b) => a - b);
+    const Hm = ths.length ? ths[ths.length >> 1] : 6 * Math.max(...chains.map((c) => c.size));
+    const pl = ok.length ? Math.min(...ok.map((l) => l.bbox.x0)) : Math.min(...chains.map((c) => c.x0));
+    const pr = ok.length ? Math.max(...ok.map((l) => l.bbox.x1)) : Math.max(...chains.map((c) => c.x1));
+    const cs = chains.slice().sort((a, b) => a.cy - b.cy), clusters = [];
+    for (const c of cs) {
+      const last = clusters[clusters.length - 1];
+      if (last && c.cy - last[last.length - 1].cy <= 0.6 * Hm) last.push(c); else clusters.push([c]);
+    }
+    return clusters.map((cl) => {
+      const row = ok.filter((l) => hh(l) <= 2 * med && cl.some((c) => onRow(l, c)));
+      const H = row.length ? Math.max(...row.map(textHeight)) : Hm;
+      const cy = cl.reduce((a, c) => a + c.cy, 0) / cl.length;
+      const ys = row.map((l) => l.bbox).concat(cl);
+      const y0 = row.length ? Math.min(...ys.map((b) => b.y0)) - 0.35 * H : cy - 1.3 * H;
+      const y1 = row.length ? Math.max(...ys.map((b) => b.y1)) + 0.35 * H : cy + 0.9 * H;
+      const x0 = Math.max(pl, Math.min(...(row.length ? row.map((l) => l.bbox.x0) : [pl]), ...cl.map((c) => c.x0))) - 0.6 * H;
+      const x1 = Math.min(pr, Math.max(...row.map((l) => l.bbox.x1), ...cl.map((c) => c.x1 + 4 * H))) + 0.6 * H;
+      const inside = ok.filter((l) => {
+        if (hh(l) > 2 * med) return false;
+        const m = (l.bbox.y0 + l.bbox.y1) / 2;
+        const ov = Math.min(x1, l.bbox.x1) - Math.max(x0, l.bbox.x0);
+        return m >= y0 && m <= y1 && ov >= 0.5 * (l.bbox.x1 - l.bbox.x0);
+      });
+      return { lines: inside, chains: cl, H, bbox: { x0, y0, x1, y1 } };
+    });
+  }
+
+  /** 줄 목록의 좌표를 함수로 옮긴다: x → fx(x), y → fy(y) */
+  function mapLines(lines, fx, fy) {
+    const mv = (b) => b && { ...b, x0: fx(b.x0), y0: fy(b.y0), x1: fx(b.x1), y1: fy(b.y1) };
+    return lines.map((l) => ({ ...l, bbox: mv(l.bbox), baseline: mv(l.baseline), words: l.words.map((w) => ({ ...w, bbox: mv(w.bbox) })) }));
+  }
+
+  /**
+   * 점선 이음 자리에 점 글자를 넣는다(인식 전에 그림에서 지운 점선들).
+   * 점선과 같은 높이의 줄에서 점선 구간 안의 낱말(점을 읽은 찌꺼기)은 빼고,
+   * 점선 왼쪽 글(제목)·점 글자·오른쪽 글(쪽 번호)을 한 줄로 잇는다. 양옆에 글이 없으면(그냥 점선) 넣지 않는다.
+   * 점 중심이 기준선에서 글자 높이의 25% 넘게 위면 가운뎃점(·), 아니면 마침표(.)를 점 개수만큼.
+   * 반환 { lines, count }
+   */
+  function insertLeaders(lines, chains) {
+    let count = 0;
+    const xr = (l) => Math.max(...l.words.map((w) => w.bbox.x1)), xl = (l) => Math.min(...l.words.map((w) => w.bbox.x0));
+    for (const c of chains) {
+      const mid = (c.x0 + c.x1) / 2;
+      const row = lines.filter((l) => onRow(l, c));
+      if (!row.length) continue;
+      for (const l of row) l.words = l.words.filter((w) => { const cx = (w.bbox.x0 + w.bbox.x1) / 2; return !(cx > c.x0 && cx < c.x1); });
+      const live = row.filter((l) => l.words.length);
+      const H0 = live.length ? Math.max(...live.map(textHeight)) : 0;
+      const isL = (w) => w.bbox.x1 <= c.x0 + c.size, isR = (w) => w.bbox.x0 >= c.x1 - c.size;
+      let host = live.find((l) => l.words.some(isL) && l.words.some(isR));
+      let left = null, right = null;
+      if (!host) {
+        for (const l of live) {
+          if (l.words.every(isL) && c.x0 - xr(l) <= 4 * H0 && (!left || xr(l) > xr(left))) left = l;
+          if (l.words.every(isR) && xl(l) - c.x1 <= 4 * H0 && (!right || xl(l) < xl(right))) right = l;
+        }
+        host = left || right;
+      }
+      if (!host) continue;
+      const by = baseFn(host)(mid), H = textHeight(host);
+      const dot = by - c.cy > 0.25 * H ? '·' : '.';
+      const leader = { text: dot.repeat(c.n), bbox: { x0: c.x0, y0: by - H, x1: c.x1, y1: by + 0.15 * H }, confidence: 99, leader: true };
+      if (left && right && left !== right) {
+        left.words = left.words.concat(right.words);
+        const a = left.bbox, b = right.bbox;
+        if (a && b) left.bbox = { x0: Math.min(a.x0, b.x0), y0: Math.min(a.y0, b.y0), x1: Math.max(a.x1, b.x1), y1: Math.max(a.y1, b.y1) };
+        right.words = [];
+      }
+      const ws = host.words;
+      let k = ws.findIndex((w) => w.bbox.x0 >= c.x1 - c.size);
+      if (k < 0) k = ws.length;
+      if (k > 0) ws[k - 1].spaceAfter = true;
+      leader.spaceAfter = k < ws.length;
+      ws.splice(k, 0, leader);
+      count++;
+    }
+    return { lines: lines.filter((l) => l.words.length), count };
+  }
+
+  /** 낱말 신뢰도 평균(점선 자리에 넣은 점 글자는 빼고) */
+  function meanConf(lines) {
+    let s = 0, n = 0;
+    for (const l of lines) for (const w of l.words) { if (w.leader) continue; s += w.confidence || 0; n++; }
+    return n ? s / n : 0;
+  }
+
+  /**
    * 스캔 잡음으로 생긴 가짜 글자 줄을 뺀다. 아래 조건을 모두 만족할 때만 뺀다(실제 글자 손실 방지):
    *  - 한 글자짜리 낱말 하나뿐인 줄
    *  - 줄 높이가 그 쪽의 보통 줄 높이(낱말 2개 이상인 줄들의 중앙값)의 절반 미만
@@ -273,5 +402,5 @@
     return count;
   }
 
-  return { FontSet, linesFromBlocks, baseFn, textHeight, mergeFragments, dropNoise, applySpacing, qualityScore, lineText, addTextLayer };
+  return { FontSet, linesFromBlocks, findVertical, leaderRows, mapLines, insertLeaders, offsetLines, meanConf, baseFn, textHeight, mergeFragments, dropNoise, applySpacing, qualityScore, lineText, addTextLayer };
 });

@@ -114,5 +114,124 @@
     return { deg: Math.round(best * 100) / 100, gain: s0 > 0 ? bestS / s0 : 1 };
   }
 
-  return { toGray, median3, adaptive, shrink, estimateSkew };
+  /**
+   * 점선 이음(목차의 ········ 등) 찾기. 이진 영상(0=글자, 255=바탕)에서 연결 요소를 구해,
+   * 크기가 비슷한 작은 점이 같은 높이에 고른 간격으로 6개 이상 늘어선 것을 찾는다.
+   *  - 점 크기: 0.12~1.4 mm(dpi 로 환산), 가로세로비 2 이하, 상자의 40% 이상 채움
+   *  - 이웃 점: 중심 간격 = 점 크기의 1.2배 ~ 4 mm, 높이 차 ≤ 점 크기의 절반, 크기 비 0.5~2
+   *  - 간격 고름: 이미 이은 점들의 간격 중앙값의 0.6~1.6배, 끝난 뒤 변동계수 ≤ 0.35
+   * 반환: [{ x0, y0, x1, y1, n, cy, size, dots:[{x0,y0,x1,y1}] }]
+   */
+  function findDotLeaders(bin, w, h, dpi) {
+    // 1) 연결 요소(8 방향) — 줄마다 글자 구간(run)을 찾고 윗줄 구간과 이어 붙인다(합집합-찾기)
+    let cap = 1 << 16, n = 0;
+    let par = new Int32Array(cap), X0 = new Int32Array(cap), Y0 = new Int32Array(cap), X1 = new Int32Array(cap), Y1 = new Int32Array(cap), A = new Int32Array(cap);
+    const grow = () => {
+      cap *= 2;
+      const g = (o) => { const t = new Int32Array(cap); t.set(o); return t; };
+      par = g(par); X0 = g(X0); Y0 = g(Y0); X1 = g(X1); Y1 = g(Y1); A = g(A);
+    };
+    const find = (a) => { while (par[a] !== a) { par[a] = par[par[a]]; a = par[a]; } return a; };
+    const union = (a, b) => {
+      a = find(a); b = find(b);
+      if (a === b) return;
+      par[b] = a;
+      if (X0[b] < X0[a]) X0[a] = X0[b]; if (Y0[b] < Y0[a]) Y0[a] = Y0[b];
+      if (X1[b] > X1[a]) X1[a] = X1[b]; if (Y1[b] > Y1[a]) Y1[a] = Y1[b];
+      A[a] += A[b];
+    };
+    let prev = [];
+    for (let y = 0; y < h; y++) {
+      const cur = [], row = y * w;
+      let j = 0;
+      for (let x = 0; x < w;) {
+        if (bin[row + x]) { x++; continue; }
+        const s = x;
+        while (x < w && !bin[row + x]) x++;
+        const e = x - 1;
+        if (n === cap) grow();
+        par[n] = n; X0[n] = s; X1[n] = e; Y0[n] = y; Y1[n] = y; A[n] = e - s + 1;
+        while (j < prev.length && prev[j][1] < s - 1) j++;
+        for (let k = j; k < prev.length && prev[k][0] <= e + 1; k++) union(n, prev[k][2]);
+        cur.push([s, e, n]);
+        n++;
+      }
+      prev = cur;
+    }
+    // 2) 점 후보
+    const mm = dpi / 25.4;
+    const minD = Math.max(2, Math.round(0.12 * mm)), maxD = Math.max(minD + 2, Math.round(1.4 * mm)), maxGap = 4 * mm;
+    const cand = [];
+    for (let i = 0; i < n; i++) {
+      if (par[i] !== i) continue;
+      const bw = X1[i] - X0[i] + 1, bh = Y1[i] - Y0[i] + 1;
+      if (bw < minD || bh < minD || bw > maxD || bh > maxD) continue;
+      if (Math.max(bw, bh) > 2 * Math.min(bw, bh) || A[i] < 0.4 * bw * bh) continue;
+      cand.push({ x0: X0[i], y0: Y0[i], x1: X1[i], y1: Y1[i], cx: (X0[i] + X1[i]) / 2, cy: (Y0[i] + Y1[i]) / 2, s: (bw + bh) / 2, a: A[i], used: false });
+    }
+    cand.sort((a, b) => a.cx - b.cx);
+    // 높이 띠별로 나눠 두고(띠 안은 x 순), 이웃 점은 위아래 띠까지 찾는다
+    const B = maxD, bands = new Map();
+    for (const c of cand) { const k = Math.floor(c.cy / B); if (!bands.has(k)) bands.set(k, []); bands.get(k).push(c); }
+    const nextDot = (c, lo, hi) => {
+      let best = null;
+      const k = Math.floor(c.cy / B);
+      for (const kk of [k - 1, k, k + 1]) {
+        const arr = bands.get(kk); if (!arr) continue;
+        let a = 0, b = arr.length;
+        while (a < b) { const m = (a + b) >> 1; if (arr[m].cx < c.cx + lo) a = m + 1; else b = m; }
+        for (let i = a; i < arr.length && arr[i].cx <= c.cx + hi; i++) {
+          const d = arr[i];
+          if (d.used || Math.abs(d.cy - c.cy) > Math.max(1.5, 0.5 * c.s)) continue;
+          if (d.s > 2 * c.s || d.s < 0.5 * c.s) continue;
+          if (!best || d.cx < best.cx) best = d;
+          break;
+        }
+      }
+      return best;
+    };
+    // 3) 이어 붙이기
+    const chains = [];
+    for (const c of cand) {
+      if (c.used) continue;
+      const ch = [c], gaps = [];
+      let cur = c;
+      for (;;) {
+        let lo = 1.2 * cur.s, hi = maxGap;
+        if (gaps.length >= 2) { const g = gaps.slice().sort((a, b) => a - b)[gaps.length >> 1]; lo = Math.max(lo, 0.6 * g); hi = Math.min(hi, 1.6 * g); }
+        const nx = nextDot(cur, lo, hi);
+        if (!nx) break;
+        gaps.push(nx.cx - cur.cx); ch.push(nx); cur = nx;
+      }
+      if (ch.length < 6) continue;
+      const mean = gaps.reduce((a, b) => a + b, 0) / gaps.length;
+      const sd = Math.sqrt(gaps.reduce((a, b) => a + (b - mean) ** 2, 0) / gaps.length);
+      if (sd / mean > 0.35) continue;
+      // 점 크기가 고른가(글자 조각은 크기가 제각각)
+      const sm = ch.reduce((a, d) => a + d.s, 0) / ch.length;
+      const scv = Math.sqrt(ch.reduce((a, d) => a + (d.s - sm) ** 2, 0) / ch.length) / sm;
+      // 점 둘레가 비었는가: 점선 구간 위아래로 점 크기의 1.5배까지 넓힌 영역의 검은 점 가운데 점선의 점이 차지하는 비율.
+      // 점선이면 거의 1, 작은 글씨면 같은 글자의 다른 조각(자모·획)이 끼어 낮아진다.
+      const rx0 = Math.min(...ch.map((d) => d.x0)), rx1 = Math.max(...ch.map((d) => d.x1));
+      const ry0 = Math.max(0, Math.floor(Math.min(...ch.map((d) => d.y0)) - 1.5 * sm)), ry1 = Math.min(h - 1, Math.ceil(Math.max(...ch.map((d) => d.y1)) + 1.5 * sm));
+      let dark = 0;
+      for (let y = ry0; y <= ry1; y++) { const row = y * w; for (let x = rx0; x <= rx1; x++) if (!bin[row + x]) dark++; }
+      const iso = ch.reduce((a, d) => a + d.a, 0) / Math.max(1, dark);
+      const fill = ch.reduce((a, d) => a + d.a / ((d.x1 - d.x0 + 1) * (d.y1 - d.y0 + 1)), 0) / ch.length;
+      if (globalThis.__leaderDebug) globalThis.__leaderDebug.push /* 시험용 기록(평소엔 없음) */ ({ n: ch.length, cy: Math.round(ch[0].cy), x0: rx0, s: +sm.toFixed(1), scv: +scv.toFixed(3), iso: +iso.toFixed(3), fill: +fill.toFixed(2), gcv: +(sd / mean).toFixed(3) });
+      // 점선으로 잘못 보면 글자를 지우게 되므로(되돌릴 수 없는 손실) 세 조건을 모두 요구한다.
+      // 시험값: 점선 iso 0.99~1.0·크기 변동 0.07 이하·채움 0.72 이상 / 작은 글씨를 잘못 이은 것 iso 0.45~0.6·0.10~0.16·0.50~0.55
+      if (iso < 0.8 || scv > 0.25 || fill < 0.6) continue;
+      ch.forEach((d) => (d.used = true));
+      chains.push({
+        x0: Math.min(...ch.map((d) => d.x0)), y0: Math.min(...ch.map((d) => d.y0)),
+        x1: Math.max(...ch.map((d) => d.x1)), y1: Math.max(...ch.map((d) => d.y1)),
+        n: ch.length, cy: ch.reduce((a, d) => a + d.cy, 0) / ch.length, size: ch.reduce((a, d) => a + d.s, 0) / ch.length,
+        dots: ch.map(({ x0, y0, x1, y1 }) => ({ x0, y0, x1, y1 })),
+      });
+    }
+    return chains;
+  }
+
+  return { toGray, median3, adaptive, shrink, estimateSkew, findDotLeaders };
 });

@@ -86,6 +86,7 @@
       <label class="field">인식 배율(확대)
         <select id="ocrScale"><option value="auto" selected>확대 안 함 — 스캔·사진 원본 해상도 그대로 (권장)</option><option value="1.5">1.5배 확대</option><option value="2">2배 확대</option><option value="3">3배 확대 (메모리 많이 씀)</option></select></label>
       <label class="field">인식할 페이지 (비우면 전체)<input id="ocrRanges" placeholder="예: 1-5, 9"></label>
+      <p class="hint">원본 파일은 바꾸지 않습니다. 인식한 쪽만 새 PDF로 만들고, 일부 쪽이면 파일 이름에 쪽 번호를 넣습니다(예: 교재_p12-13_OCR.pdf).</p>
       <label class="opt"><input type="checkbox" id="ocrPrecise" checked> 정밀 모드 — 원본·잡음 제거·조명 보정 이미지로 세 번 인식해 가장 나은 결과를 채택 (시간 약 3배)</label>
       <label class="opt"><input type="checkbox" id="ocrDeskew" checked> 기울어진 쪽 바로 세워 인식 — 사진·스캔이 비스듬하면 기울기를 재서 인식용 이미지만 바로 세웁니다 (PDF 원본 이미지는 그대로)</label>
       <label class="opt"><input type="checkbox" id="ocrSkip" checked> 이미 글자가 들어 있는 쪽은 건너뛰기</label>

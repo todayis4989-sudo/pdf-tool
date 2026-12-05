@@ -306,7 +306,7 @@ function editQuad(it) {
 const canvasToPng = (c) => new Promise((res, rej) => c.toBlob(async (b) => (b ? res(new Uint8Array(await b.arrayBuffer())) : rej(new Error('PNG 변환 실패'))), 'image/png'));
 
 /** 문서 보정 1장: 원본 해상도로 펴기 → 조명 평탄화 → PNG */
-async function scanOne(it, mode, notes) {
+async function scanOne(it, mode, notes, straighten) {
   let bmp = await decodeImage(it.bytes, it.type);
   let k = 1;
   if (bmp.width * bmp.height > MAX_SCAN_PIXELS) {
@@ -322,7 +322,24 @@ async function scanOne(it, mode, notes) {
   c.width = c.height = 0;
   const q = scaleQuad(it.quad, sw / it.w);
   const sz = window.Scan.outSize(q);
-  const warped = window.Scan.warp(src, sw, sh, q, sz.w, sz.h);
+  // 휜 종이 펴기: 축소본(긴 변 1600px)으로 원근 보정해 긴 직선의 휨을 재고, 원본 해상도로 펼 때 한 번에 반영
+  let disp = null;
+  if (straighten) {
+    const k2 = Math.min(1, 1600 / Math.max(sz.w, sz.h));
+    const pw = Math.max(1, Math.round(sz.w * k2)), ph = Math.max(1, Math.round(sz.h * k2));
+    const small = window.Scan.warp(src, sw, sh, q, pw, ph);
+    const g = new Uint8Array(pw * ph);
+    for (let j = 0; j < g.length; j++) g[j] = (small[j * 4] * 299 + small[j * 4 + 1] * 587 + small[j * 4 + 2] * 114) / 1000;
+    await nextFrame();
+    const curl = window.Scan.measureCurl(g, pw, ph);
+    if (curl) {
+      disp = window.Scan.dispGrid(curl, sz.w, sz.h);
+      const r = (v) => (v / k2).toFixed(1);
+      notes.push(`${it.name}: 가로선 ${curl.hLines}개·세로선 ${curl.vLines}개를 기준으로 휜 종이를 폈습니다(선의 휨 평균 ${r(curl.before)}px → 계산상 ${r(curl.after)}px)`);
+    } else notes.push(`${it.name}: 기준이 될 긴 직선이 부족하거나 휨이 거의 없어 휜 종이 펴기는 하지 않았습니다`);
+    await nextFrame();
+  }
+  const warped = window.Scan.warp(src, sw, sh, q, sz.w, sz.h, disp);
   await nextFrame();
   const flat = window.Scan.flatten(warped, sz.w, sz.h, mode);
   const oc = document.createElement('canvas'); oc.width = sz.w; oc.height = sz.h;
@@ -365,7 +382,7 @@ $('#photoRun').addEventListener('click', async () => {
         // 원본 사진은 늘리지 않는다: '자동'이면 사진 비율 그대로
         imgs.push({ name: it.name, bytes, pageMode: pageSel === 'auto' ? 'fit' : pageSel });
       } else {
-        imgs.push({ name: it.name, bytes: await scanOne(it, mode, notes), pageMode: pageSel });
+        imgs.push({ name: it.name, bytes: await scanOne(it, mode, notes, $('#photoCurl').checked), pageMode: pageSel });
       }
     }
     progress(photoItems.length, photoItems.length, 'PDF 저장 중');
@@ -694,6 +711,8 @@ $('#ocrRun').addEventListener('click', () => {
     const lows = done.reduce((a, r) => a + r.low, 0);
     let extra = '';
     if (lows) extra += `<p class="warn">※ 신뢰도 70% 미만 낱말 ${lows}곳은 아래 쪽별 결과에 <mark>주황색</mark>으로 표시했습니다. 원본과 대조해 보세요.</p>`;
+    const lowPages = done.filter((r) => r.conf < 65).map((r) => r.page);
+    if (lowPages.length) extra += `<p class="warn">※ ${lowPages.join(', ')}쪽은 신뢰도가 낮습니다. 손글씨이거나 글씨가 흐린 경우로 보입니다. 이 인식 엔진(Tesseract)은 인쇄된 글자용이라 손글씨는 거의 읽지 못합니다(Tesseract 공식 FAQ). 인쇄된 부분만 믿고 쓰세요.</p>`;
     if (reduced.length) extra += `<p class="warn">※ 메모리 보호를 위해 다음 쪽은 해상도를 낮춰 인식했습니다: ${reduced.join(', ')}</p>`;
     if (noiseDropped.length) extra += `<p class="hint">※ 스캔 잡음으로 판단해 뺀 글자(한 글자·아주 작음·신뢰도 80% 미만): ${esc(noiseDropped.join(', '))}</p>`;
     if (fonts.missing) extra += `<p class="warn">※ 글꼴에 없는 글자 ${fonts.missing}개는 글자층에 넣지 못했습니다(텍스트 파일에는 들어 있음).</p>`;

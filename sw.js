@@ -1,5 +1,5 @@
 /* 오프라인 캐시용 서비스 워커 (tools/gen_sw.py 가 생성 — 직접 고치지 말 것) */
-const VERSION = 'd87a8ed8bae6';
+const VERSION = '6c5311af419a';
 const CACHE = 'pdf-tool-' + VERSION;
 const ASSETS = [
 "./",

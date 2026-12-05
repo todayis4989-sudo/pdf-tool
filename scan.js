@@ -1,7 +1,8 @@
 /* 사진 → 문서 스캔 보정 (브라우저·Node 공용)
  *  1) 종이 네 모서리 자동 찾기(사용자가 손으로 고칠 수 있음)
  *  2) 원근 보정: 네 모서리를 직사각형으로 펴기(원본 해상도 기준, 쌍선형 보간)
- *  3) 조명 평탄화: 종이 배경 밝기를 추정해 나눠서 그림자·회색 배경을 하얗게
+ *  3) 휜 종이 펴기: 표 선·밑줄 같은 긴 직선이 곧게 되도록 영상 전체를 부드럽게 옮긴다(선택)
+ *  4) 조명 평탄화: 종이 배경 밝기를 추정해 나눠서 그림자·회색 배경을 하얗게
  * 모든 영상은 RGBA Uint8ClampedArray(또는 Uint8Array) + 너비·높이로 다룬다.
  */
 (function (root, factory) {
@@ -141,14 +142,22 @@
     return { a: a / W, b: b / H, c, d: d / W, e: e / H, f, g: g / W, h: h / H };
   }
 
-  /** 원근 보정: 출력 (W×H) 의 각 점을 원본에서 쌍선형 보간으로 가져온다 */
-  function warp(src, sw, sh, q, W, H) {
+  /** 원근 보정: 출력 (W×H) 의 각 점을 원본에서 쌍선형 보간으로 가져온다.
+   *  disp(선택): dispGrid 결과 — 휜 종이 펴기 변위를 함께 적용(한 번만 보간해 화질 손실 최소) */
+  function warp(src, sw, sh, q, W, H, disp) {
     const M = homography(W, H, q);
     const out = new Uint8ClampedArray(W * H * 4);
     for (let y = 0; y < H; y++) {
-      const yy = y + 0.5;
+      let yy0 = y + 0.5;
+      const gy = disp ? Math.min(disp.ny - 1.001, yy0 / disp.step) : 0, gy0 = gy | 0, ty = gy - gy0;
       for (let x = 0; x < W; x++) {
-        const xx = x + 0.5;
+        let xx = x + 0.5, yy = yy0;
+        if (disp) {
+          const gx = Math.min(disp.nx - 1.001, xx / disp.step), gx0 = gx | 0, tx = gx - gx0;
+          const j = gy0 * disp.nx + gx0;
+          const bl = (a) => (a[j] * (1 - tx) + a[j + 1] * tx) * (1 - ty) + (a[j + disp.nx] * (1 - tx) + a[j + disp.nx + 1] * tx) * ty;
+          xx += bl(disp.dx); yy += bl(disp.dy);
+        }
         const z = M.g * xx + M.h * yy + 1;
         let u = (M.a * xx + M.b * yy + M.c) / z - 0.5, v = (M.d * xx + M.e * yy + M.f) / z - 0.5;
         if (u < 0) u = 0; if (v < 0) v = 0; if (u > sw - 1) u = sw - 1; if (v > sh - 1) v = sh - 1;
@@ -235,5 +244,182 @@
     return out;
   }
 
-  return { detectQuad, outSize, warp, flatten, polyArea };
+  /* ---------- 휜 종이 펴기 ---------- */
+
+  /** 조명 보정 이진화(어두우면 1). 적분 영상으로 주변 평균과 비교 */
+  function darkMask(g, w, h) {
+    const win = Math.max(15, Math.round(Math.min(w, h) / 20)), half = win >> 1, W1 = w + 1;
+    const I = new Float64Array(W1 * (h + 1));
+    for (let y = 0; y < h; y++) { let row = 0; for (let x = 0; x < w; x++) { row += g[y * w + x]; I[(y + 1) * W1 + x + 1] = I[y * W1 + x + 1] + row; } }
+    const m = new Uint8Array(w * h);
+    for (let y = 0; y < h; y++) {
+      const y0 = Math.max(0, y - half), y1 = Math.min(h - 1, y + half);
+      for (let x = 0; x < w; x++) {
+        const x0 = Math.max(0, x - half), x1 = Math.min(w - 1, x + half);
+        const n = (x1 - x0 + 1) * (y1 - y0 + 1);
+        const sum = I[(y1 + 1) * W1 + x1 + 1] - I[y0 * W1 + x1 + 1] - I[(y1 + 1) * W1 + x0] + I[y0 * W1 + x0];
+        m[y * w + x] = g[y * w + x] * n < sum * 0.82 ? 1 : 0;
+      }
+    }
+    return m;
+  }
+
+  /**
+   * 가로로 긴 선 찾기. m: 어두운 점 지도(w×h). 반환: [[{x, y}…], …] — 선마다 x 순서의 중심선 점들.
+   * 방법: 위아래 1px 로 넓힌 뒤 한 행에서 L 이상 이어진 구간만 남기고, 덩어리로 묶어
+   * 가로 길이가 폭의 minFrac 이상인 것만 선으로 본다. 글씨가 선에 붙은 열(세로 폭이 두꺼운 열)은 뺀다.
+   */
+  function longLines(m, w, h, minFrac) {
+    const L = Math.max(20, Math.round(w * 0.08));
+    const dil = new Uint8Array(w * h);
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+      const i = y * w + x;
+      dil[i] = m[i] | (y > 0 ? m[i - w] : 0) | (y < h - 1 ? m[i + w] : 0);
+    }
+    const H = new Uint8Array(w * h);
+    for (let y = 0; y < h; y++) {
+      let x = 0;
+      while (x < w) {
+        if (!dil[y * w + x]) { x++; continue; }
+        let e = x; while (e < w && dil[y * w + e]) e++;
+        if (e - x >= L) H.fill(1, y * w + x, y * w + e);
+        x = e;
+      }
+    }
+    // 덩어리 묶기(8방향)
+    const lab = new Int32Array(w * h).fill(-1), lines = [], stack = [];
+    const marginX = Math.round(w * 0.015), marginY = Math.round(h * 0.015);
+    for (let s0 = 0; s0 < w * h; s0++) {
+      if (!H[s0] || lab[s0] >= 0) continue;
+      const id = lines.length; lab[s0] = id; stack.push(s0);
+      const colMin = new Map(), colMax = new Map(), colSum = new Map(), colN = new Map();
+      let minx = w, maxx = 0;
+      while (stack.length) {
+        const p = stack.pop(), px = p % w, py = (p / w) | 0;
+        if (px < minx) minx = px; if (px > maxx) maxx = px;
+        colMin.set(px, Math.min(colMin.get(px) ?? py, py)); colMax.set(px, Math.max(colMax.get(px) ?? py, py));
+        colSum.set(px, (colSum.get(px) || 0) + py); colN.set(px, (colN.get(px) || 0) + 1);
+        for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
+          const nx = px + dx, ny = py + dy;
+          if (nx < 0 || ny < 0 || nx >= w || ny >= h) continue;
+          const n = ny * w + nx;
+          if (H[n] && lab[n] < 0) { lab[n] = id; stack.push(n); }
+        }
+      }
+      lines.push(null);
+      if (maxx - minx < w * minFrac) continue;
+      // 열마다 세로 폭: 보통 폭(중앙값)의 2배 + 2px 를 넘으면 글씨가 붙은 열로 보고 뺀다
+      const spans = [];
+      for (const [x, mn] of colMin) spans.push(colMax.get(x) - mn + 1);
+      spans.sort((a, b) => a - b);
+      const lim = spans[spans.length >> 1] * 2 + 2;
+      const pts = [];
+      for (let x = minx; x <= maxx; x++) {
+        if (!colN.has(x) || colMax.get(x) - colMin.get(x) + 1 > lim) continue;
+        const y = colSum.get(x) / colN.get(x);
+        if (x < marginX || x > w - 1 - marginX || y < marginY || y > h - 1 - marginY) continue;
+        pts.push({ x, y });
+      }
+      // 튀는 점 제거: 앞뒤 9점 중앙값과 2px 넘게 다르면 버림
+      const ys = pts.map((p) => p.y), keep = [];
+      for (let i = 0; i < pts.length; i++) {
+        const win = ys.slice(Math.max(0, i - 4), i + 5).sort((a, b) => a - b);
+        if (Math.abs(pts[i].y - win[win.length >> 1]) <= 2) keep.push(pts[i]);
+      }
+      if (keep.length >= w * minFrac * 0.5) lines[id] = keep;
+    }
+    return lines.filter(Boolean);
+  }
+
+  /** 단항식 기저: x'^a y'^b (a+b ≤ deg), 좌표는 -1~1 로 정규화 */
+  function basis(xn, yn, deg) {
+    const out = [];
+    for (let a = 0; a <= deg; a++) for (let b = 0; a + b <= deg; b++) out.push(Math.pow(xn, a) * Math.pow(yn, b));
+    return out;
+  }
+  /** 최소제곱(작은 능형 정규화) */
+  function lsq(rows, ys, lambda) {
+    const n = rows[0].length, A = Array.from({ length: n }, () => new Float64Array(n + 1));
+    for (let k = 0; k < rows.length; k++) {
+      const r = rows[k];
+      for (let i = 0; i < n; i++) { for (let j = 0; j < n; j++) A[i][j] += r[i] * r[j]; A[i][n] += r[i] * ys[k]; }
+    }
+    for (let i = 0; i < n; i++) A[i][i] += lambda * rows.length;
+    for (let c = 0; c < n; c++) {
+      let p = c; for (let r = c + 1; r < n; r++) if (Math.abs(A[r][c]) > Math.abs(A[p][c])) p = r;
+      [A[c], A[p]] = [A[p], A[c]];
+      if (Math.abs(A[c][c]) < 1e-12) continue;
+      for (let r = 0; r < n; r++) if (r !== c) { const f = A[r][c] / A[c][c]; for (let j = c; j <= n; j++) A[r][j] -= f * A[c][j]; }
+    }
+    return A.map((r, i) => (Math.abs(r[i]) < 1e-12 ? 0 : r[n] / r[i]));
+  }
+
+  /**
+   * 휜 정도 재기. g: 원근 보정한 회색조 영상(축소본 권장, 긴 변 1000~2000px).
+   * 반환: null(곧은 선이 모자람·휨이 없음·맞춤이 나아지지 않음) 또는
+   *   { dx(xn,yn), dy(xn,yn): 정규화 좌표(0~1) → 정규화 변위, hLines, vLines, before, after(휨 RMS, 이 영상 px) }
+   */
+  function measureCurl(g, w, h, deg = 3) {
+    const m = darkMask(g, w, h);
+    const hl = longLines(m, w, h, 0.25);
+    const mt = new Uint8Array(w * h);
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) mt[x * h + y] = m[y * w + x];
+    const vl = longLines(mt, h, w, 0.25).map((l) => l.map((p) => ({ x: p.y, y: p.x })));
+    const fit = (lines, along) => { // along='x': 가로선(y 가 x 에 따라 휨) / 'y': 세로선
+      if (lines.length < 2) return null;
+      const rows = [], res = [];
+      let minA = 1, maxA = 0, minB = 1, maxB = 0;
+      for (const l of lines) {
+        const step = Math.max(1, Math.floor(l.length / 150));
+        const c = l.reduce((s, p) => s + (along === 'x' ? p.y : p.x), 0) / l.length;
+        for (let i = 0; i < l.length; i += step) {
+          const p = l[i], xn = p.x / w, yn = p.y / h;
+          rows.push(basis(2 * xn - 1, 2 * yn - 1, deg));
+          res.push(along === 'x' ? (p.y - c) / h : (p.x - c) / w);
+          minA = Math.min(minA, xn); maxA = Math.max(maxA, xn); minB = Math.min(minB, yn); maxB = Math.max(maxB, yn);
+        }
+      }
+      const coef = lsq(rows, res, 1e-6);
+      const ev = (xn, yn) => {
+        xn = Math.min(maxA, Math.max(minA, xn)); yn = Math.min(maxB, Math.max(minB, yn));
+        const b = basis(2 * xn - 1, 2 * yn - 1, deg);
+        let v = 0; for (let i = 0; i < b.length; i++) v += b[i] * coef[i];
+        return Math.max(-0.05, Math.min(0.05, v));
+      };
+      let s0 = 0, s1 = 0;
+      for (let k = 0; k < rows.length; k++) {
+        let v = 0; for (let i = 0; i < coef.length; i++) v += rows[k][i] * coef[i];
+        s0 += res[k] * res[k]; s1 += (res[k] - v) * (res[k] - v);
+      }
+      const S = along === 'x' ? h : w;
+      return { ev, before: Math.sqrt(s0 / rows.length) * S, after: Math.sqrt(s1 / rows.length) * S, n: lines.length };
+    };
+    const fy = fit(hl, 'x'), fx = fit(vl, 'y');
+    const ok = (f) => f && f.before > 0.6 && f.after < f.before * 0.8;
+    const useY = ok(fy), useX = ok(fx);
+    if (!useY && !useX) return null;
+    const zero = () => 0;
+    return {
+      dx: useX ? fx.ev : zero, dy: useY ? fy.ev : zero,
+      hLines: useY ? fy.n : 0, vLines: useX ? fx.n : 0,
+      before: Math.hypot(useY ? fy.before : 0, useX ? fx.before : 0),
+      after: Math.hypot(useY ? fy.after : 0, useX ? fx.after : 0),
+      size: [w, h],
+    };
+  }
+
+  /** 출력 W×H 에 쓸 변위 격자(간격 step px). 출력점 o → 휜 영상의 점 s = o + D(s) 를 고정점 반복으로 푼다 */
+  function dispGrid(curl, W, H, step = 8) {
+    const nx = Math.ceil(W / step) + 2, ny = Math.ceil(H / step) + 2;
+    const dx = new Float32Array(nx * ny), dy = new Float32Array(nx * ny);
+    for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) {
+      const ox = (i * step) / W, oy = (j * step) / H;
+      let sx = ox + curl.dx(ox, oy), sy = oy + curl.dy(ox, oy);
+      for (let it = 0; it < 2; it++) { const nx2 = ox + curl.dx(sx, sy), ny2 = oy + curl.dy(sx, sy); sx = nx2; sy = ny2; }
+      dx[j * nx + i] = (sx - ox) * W; dy[j * nx + i] = (sy - oy) * H;
+    }
+    return { dx, dy, nx, ny, step };
+  }
+
+  return { detectQuad, outSize, warp, flatten, polyArea, measureCurl, dispGrid };
 });

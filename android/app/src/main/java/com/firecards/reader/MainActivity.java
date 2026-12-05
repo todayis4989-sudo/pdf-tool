@@ -544,6 +544,22 @@ public class MainActivity extends Activity implements ReaderService.Listener {
         }
 
         @JavascriptInterface
+        public String loadIndexPart(String name, String part, String sig) {
+            return store.loadIndex(name, part, sig);
+        }
+
+        @JavascriptInterface
+        public boolean saveIndexPart(String name, String part, String sig, String json) {
+            return store.saveIndex(name, part, sig, json);
+        }
+
+        /** 첫 화면 「전체 순서대로」가 마지막으로 읽은 카드(읽기 서비스가 적어 둔다). */
+        @JavascriptInterface
+        public String mark(String key) {
+            return ReaderService.mark(MainActivity.this, key);
+        }
+
+        @JavascriptInterface
         public boolean copyText(String text) {
             try {
                 android.content.ClipboardManager cm = (android.content.ClipboardManager) getSystemService(CLIPBOARD_SERVICE);

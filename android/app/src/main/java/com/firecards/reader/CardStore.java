@@ -176,10 +176,12 @@ final class CardStore {
     boolean delete(String name) {
         File f = file(name);
         if (f == null) return false;
-        File ix = indexFile(name);
-        if (ix != null) {
-            //noinspection ResultOfMethodCallIgnored
-            ix.delete();
+        for (String part : new String[]{"", "ck"}) {
+            File ix = indexFile(name, part);
+            if (ix != null) {
+                //noinspection ResultOfMethodCallIgnored
+                ix.delete();
+            }
         }
         return f.delete();
     }
@@ -191,17 +193,31 @@ final class CardStore {
     }
 
     // ── 첫 화면의 통합 검색·랜덤 듣기용 목록(카드 파일마다 한 번 만들어 저장) ──
-    private File indexFile(String name) {
+    // part: "" = 검색·듣기 목록, "ck" = Claude 질문용(개념 인덱스 등). 필요할 때만 읽도록 따로 둔다.
+    private File indexFile(String name, String part) {
         if (name == null || name.isEmpty() || name.contains("/") || name.contains("\\") || name.startsWith(".")) return null;
+        if (part == null || !part.matches("[a-z]{0,8}")) return null;
         File d = new File(ctx.getFilesDir(), "index");
         //noinspection ResultOfMethodCallIgnored
         d.mkdirs();
-        return new File(d, name + ".json");
+        return new File(d, name + (part.isEmpty() ? "" : "." + part) + ".json");
+    }
+
+    private File indexFile(String name) {
+        return indexFile(name, "");
+    }
+
+    boolean saveIndex(String name, String sig, String json) {
+        return saveIndex(name, "", sig, json);
+    }
+
+    String loadIndex(String name, String sig) {
+        return loadIndex(name, "", sig);
     }
 
     /** 첫 줄에 파일 표시(크기:시각)를 적고 그 아래에 목록을 저장한다. */
-    boolean saveIndex(String name, String sig, String json) {
-        File out = indexFile(name);
+    boolean saveIndex(String name, String part, String sig, String json) {
+        File out = indexFile(name, part);
         if (out == null || file(name) == null || sig == null || json == null) return false;
         File tmp = new File(out.getPath() + ".tmp");
         try (OutputStream o = new FileOutputStream(tmp)) {
@@ -216,8 +232,8 @@ final class CardStore {
     }
 
     /** 저장한 목록. 카드 파일이 바뀌었으면(표시가 다르면) 빈 글자. */
-    String loadIndex(String name, String sig) {
-        File f = indexFile(name);
+    String loadIndex(String name, String part, String sig) {
+        File f = indexFile(name, part);
         if (f == null || !f.isFile() || sig == null) return "";
         try (InputStream in = new FileInputStream(f)) {
             String s = new String(MainActivity.readAll(in), StandardCharsets.UTF_8);

@@ -20,8 +20,10 @@
   /* ── 2) 음성 자리 바꾸기 ── */
   var ready = false; // 카드 스크립트가 처음 열릴 때 부르는 cancel()은 무시(읽는 중 다시 열려도 끊기지 않게)
   document.addEventListener('DOMContentLoaded', function () { setTimeout(function () { ready = true; sync(); saveStat(); gotoCard(); }, 0); });
-  // 첫 화면의 통합 검색 결과·지금 듣는 카드에서 누른 카드를 이 파일에서 바로 펼친다.
-  // 카드 스크립트의 「뒤로/앞으로」 처리(popstate → 목록 열기)를 그대로 쓴다.
+  // 첫 화면(통합 검색 결과·이어서 보기·지금 듣는 카드)에서 누른 카드를 이 파일에서 바로 연다.
+  // 카드 스크립트의 「뒤로/앞으로」 처리(popstate → openView)를 그대로 쓴다.
+  // 검색 결과에서 온 것(rep)은 이 파일 첫 화면 기록 자리에 넣어, 「← 검색 결과」·뒤로가기가 앱 첫 화면의 검색 결과로 돌아가게 한다
+  // (카드 파일 첫 화면에서 검색 → 카드 → 뒤로 = 검색 결과 와 같은 흐름). 그 밖에는 이 파일 첫 화면 위에 쌓는다.
   function gotoCard() {
     var g = null;
     try { g = JSON.parse(localStorage.getItem('cardapp:goto') || 'null'); } catch (e) {}
@@ -29,12 +31,17 @@
     var name = decodeURIComponent(location.pathname.replace(/^\/cards\//, ''));
     if (g.name !== name || !(Date.now() - g.t < 60000)) return;
     try { localStorage.removeItem('cardapp:goto'); } catch (e) {}
-    var i = -1, u = 0;
+    var i = -1;
     try { i = ID.indexOf(g.id); } catch (e) {}
     if (i < 0) return;
-    try { u = PN[i] || 0; } catch (e) {}
-    var st = { v: { u: u, id: g.id, open: true }, fs: false };
-    try { history.pushState(st, ''); dispatchEvent(new PopStateEvent('popstate', { state: st })); } catch (e) {}
+    var v = g.v && typeof g.v === 'object' ? g.v : { id: g.id, open: true };
+    v.id = g.id;
+    if (v.u == null) { try { v.u = PN[i] || 0; } catch (e) { v.u = 0; } }
+    var st = { v: v, fs: !!g.fs };
+    try {
+      if (g.rep) history.replaceState(st, ''); else history.pushState(st, '');
+      dispatchEvent(new PopStateEvent('popstate', { state: st }));
+    } catch (e) {}
   }
   // 첫 화면 타일에 보일 외움 수와 '이어서 보기'용 마지막 파일을 남긴다
   function saveStat() {

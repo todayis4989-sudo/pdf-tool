@@ -102,6 +102,7 @@ public class ReaderService extends Service implements TextToSpeech.OnInitListene
 
     private List<Card> cards;
     private String title = "", page = "";
+    private String markKey = ""; // 첫 화면 「전체 순서대로」: 읽는 카드를 적어 두었다가 다음에 거기서 이어 읽는다
     private long run; // 화면이 보낸 읽기 번호(이전 읽기의 늦은 신호를 거르는 데 쓴다)
     private float rate = 1f;
     private int gen; // 멈춤·건너뛰기 때마다 올려서 이전 콜백을 무시한다
@@ -230,6 +231,7 @@ public class ReaderService extends Service implements TextToSpeech.OnInitListene
             title = o.optString("title", "");
             page = o.optString("page", "");
             run = o.optLong("run", 0);
+            markKey = o.optString("mark", "");
             rate = (float) o.optDouble("rate", 1.0);
             JSONArray cs = o.getJSONArray("cards");
             for (int i = 0; i < cs.length(); i++) {
@@ -519,12 +521,21 @@ public class ReaderService extends Service implements TextToSpeech.OnInitListene
 
     private void emitPhase(int ci, String e) {
         Card c = cards.get(ci);
+        if (!markKey.isEmpty() && e.startsWith("q0"))
+            getSharedPreferences(MARKS, MODE_PRIVATE).edit().putString(markKey, c.id).apply();
         emit(ev("phase").put2("i", ci).put2("id", c.id).put2("pos", c.pos).put2("np", c.np).put2("e", e));
     }
 
     private void emit(JSONObject o) {
         Listener l = listener;
         if (l != null) l.onReaderEvent(o.toString());
+    }
+
+    private static final String MARKS = "marks";
+
+    static String mark(Context ctx, String key) {
+        if (key == null || key.isEmpty()) return "";
+        return ctx.getSharedPreferences(MARKS, MODE_PRIVATE).getString(key, "");
     }
 
     /** 화면이 다시 열렸을 때 맞춰 그릴 현재 상태(웹 화면 스레드에서 읽으므로 사본을 돌려준다). */

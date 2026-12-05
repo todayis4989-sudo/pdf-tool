@@ -113,6 +113,20 @@
   </div>
 </div>
 
+<div id="fixEd" class="fix" hidden>
+  <div class="quadbar"><b>글자 고치기</b><span class="hint" id="fixPos"></span></div>
+  <div class="fiximg" id="fixImgBox"><img id="fixImg" alt="원본 줄 사진"></div>
+  <div class="fixbody">
+    <div class="row"><button class="btn small" id="fixZoom">크게 보기</button><span class="hint">인식 결과: <span id="fixOrig"></span></span></div>
+    <label class="field">맞는 글자로 고쳐 주세요 (맞으면 그대로 [다음])
+      <textarea id="fixText" rows="3" autocomplete="off" autocapitalize="off" spellcheck="false"></textarea></label>
+    <div class="row fixbtns">
+      <button class="btn" id="fixPrev">◀ 이전</button><button class="btn" id="fixDel">줄 지우기</button><button class="btn primary" id="fixNext">다음 ▶</button>
+    </div>
+    <button class="btn block" id="fixDone">마치고 PDF에 반영</button>
+  </div>
+</div>
+
 <div id="busy" class="busy" hidden>
   <div class="box">
     <p id="busyMsg">처리 중…</p>

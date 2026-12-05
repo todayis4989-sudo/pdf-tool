@@ -20,17 +20,25 @@ document.querySelectorAll('.tabs button').forEach((b) => b.addEventListener('cli
 }));
 
 /* ---------- 진행 표시 ---------- */
-let cancelFn = null;
+let cancelFn = null, stopRun = null;
+const cancelError = () => Object.assign(new Error('취소됨'), { cancelled: true });
 function busy(on, msg = '', sub = '') {
   $('#busy').hidden = !on;
   if (on) { $('#busyMsg').textContent = msg; $('#busySub').textContent = sub; $('#busyBar').removeAttribute('value'); }
-  if (!on) { cancelFn = null; $('#busyCancel').hidden = true; }
+  if (!on) { cancelFn = null; stopRun = null; $('#busyCancel').hidden = true; $('#busyCancel').disabled = false; }
 }
 function progress(done, total, sub) {
   $('#busyBar').max = total; $('#busyBar').value = done;
   if (sub !== undefined) $('#busySub').textContent = sub;
 }
-$('#busyCancel').addEventListener('click', () => cancelFn && cancelFn());
+// 취소: 작업별 정리(cancelFn)를 부르고, 그 작업이 끝나기를 기다리지 않고 바로 멈춘다.
+// (Tesseract.js 의 terminate() 는 일꾼만 끊고 진행 중인 recognize() 를 끝내 주지 않으므로 기다리면 영원히 멈춘다)
+$('#busyCancel').addEventListener('click', () => {
+  $('#busyCancel').disabled = true;
+  $('#busyMsg').textContent = '취소하는 중…';
+  try { if (cancelFn) cancelFn(); } catch (e) { console.warn(e); }
+  if (stopRun) stopRun(cancelError());
+});
 
 /* ---------- 결과 표시·저장 ---------- */
 function download(name, bytes, type = 'application/pdf') {
@@ -81,12 +89,20 @@ function showError(e) {
   box.hidden = false;
   box.scrollIntoView({ behavior: 'smooth' });
 }
+function showNote(msg) {
+  const box = $('#result');
+  box.classList.remove('err');
+  $('#resultMsg').textContent = msg;
+  $('#resultActions').innerHTML = ''; $('#resultList').innerHTML = '';
+  box.hidden = false;
+}
 async function run(msg, fn, cancellable = false) {
   $('#result').hidden = true;
   busy(true, msg);
   $('#busyCancel').hidden = !cancellable;
   await nextFrame();
-  try { await fn(); } catch (e) { if (e && e.cancelled) { $('#result').hidden = true; } else showError(e); } finally { busy(false); }
+  const stopped = new Promise((_, reject) => { stopRun = reject; });
+  try { await Promise.race([fn(), stopped]); } catch (e) { if (e && e.cancelled) showNote('작업을 취소했습니다.'); else showError(e); } finally { busy(false); }
 }
 
 /* ---------- 합치기 ---------- */
@@ -402,7 +418,13 @@ $('#photoRun').addEventListener('click', async () => {
 
 /* ---------- 글자 인식(OCR) ---------- */
 let ocrSrc = null;
-let worker = null, workerLang = null;
+let worker = null, workerLang = null, killedWorkers = 0;
+// 취소로 끊은 Tesseract 일꾼에게, 그림 변환을 마친 인식 일감이 뒤늦게 보내지면 라이브러리 안에서
+// '처리되지 않은 오류'(null 의 postMessage)가 난다(시험으로 확인). 이미 취소한 일이므로 그 오류만 넘긴다.
+window.addEventListener('unhandledrejection', (e) => {
+  const r = e.reason;
+  if (killedWorkers && r instanceof TypeError && /postMessage/.test(r.message) && /tesseract/.test(r.stack || '')) e.preventDefault();
+});
 const MAX_PIXELS = 36e6; // 렌더링 상한(메모리 보호). 넘으면 해상도를 자동으로 낮추고 알린다.
 let fontCache = null;
 
@@ -501,6 +523,171 @@ function pageText(lines) {
   return { html, txt, low };
 }
 
+/* ---------- 인식 결과 고치기 ---------- */
+const LOW_CONF = 70, MAX_CROPS = 600;
+let ocrState = null;
+
+/** 고치기 화면에 보여 줄 원본 줄 사진(앞뒤 여백 포함, 그 줄은 주황 테두리) → JPEG Blob */
+async function cropLine(src, l) {
+  const ws = l.words;
+  const b = l.bbox || { x0: Math.min(...ws.map((w) => w.bbox.x0)), y0: Math.min(...ws.map((w) => w.bbox.y0)), x1: Math.max(...ws.map((w) => w.bbox.x1)), y1: Math.max(...ws.map((w) => w.bbox.y1)) };
+  const h = Math.max(8, b.y1 - b.y0);
+  let x0 = b.x0 - h * 0.8, x1 = b.x1 + h * 0.8;
+  const minW = Math.min(src.width, h * 10);
+  if (x1 - x0 < minW) { const c = (x0 + x1) / 2; x0 = c - minW / 2; x1 = c + minW / 2; }
+  x0 = Math.max(0, Math.floor(x0)); x1 = Math.min(src.width, Math.ceil(x1));
+  const y0 = Math.max(0, Math.floor(b.y0 - h * 0.6)), y1 = Math.min(src.height, Math.ceil(b.y1 + h * 0.6));
+  const k = Math.min(1, 1400 / Math.max(1, x1 - x0));
+  const c = document.createElement('canvas');
+  c.width = Math.max(1, Math.round((x1 - x0) * k)); c.height = Math.max(1, Math.round((y1 - y0) * k));
+  const cx = c.getContext('2d', { alpha: false });
+  cx.imageSmoothingEnabled = true; cx.imageSmoothingQuality = 'high';
+  cx.drawImage(src, x0, y0, x1 - x0, y1 - y0, 0, 0, c.width, c.height);
+  const pad = Math.max(2, h * 0.12);
+  cx.strokeStyle = 'rgba(255,140,0,.9)'; cx.lineWidth = Math.max(2, 3 * k);
+  cx.strokeRect((b.x0 - pad - x0) * k, (b.y0 - pad - y0) * k, (b.x1 - b.x0 + 2 * pad) * k, (b.y1 - b.y0 + 2 * pad) * k);
+  const blob = await new Promise((r) => c.toBlob(r, 'image/jpeg', 0.85));
+  c.width = c.height = 0;
+  l.cropX = [x0, x1]; // 크게 보기에서 신뢰도 낮은 낱말 쪽으로 옮길 때 씀
+  return blob;
+}
+
+/** 고친 글자로 그 줄의 낱말 상자를 다시 만든다.
+ *  가로: 원래 줄의 왼쪽 끝~오른쪽 끝을 글자 폭 비율로 나눈다(한글·한자 1, 영문·숫자 0.55, 기호 0.4, 빈칸 0.3).
+ *  세로: 원래 줄의 기준선(비스듬하면 비스듬한 대로)에서 원래 글자 높이만큼 — 글자층 글자 크기가 원래 줄과 같아진다. */
+const glyphW = (ch) => (/[\u1100-\u11ff\u3000-\u9fff\uac00-\ud7af\uf900-\ufaff\uff00-\uffef]/.test(ch) ? 1 : /[A-Za-z0-9]/.test(ch) ? 0.55 : 0.4);
+function wordsFromText(l, text) {
+  const ws = l.origWords;
+  const x0 = Math.min(...ws.map((w) => w.bbox.x0)), x1 = Math.max(...ws.map((w) => w.bbox.x1));
+  const orig = { ...l, words: ws };
+  const by = L.baseFn(orig), H = L.textHeight(orig);
+  const toks = text.split(' ').filter(Boolean);
+  const tw = toks.map((t) => Array.from(t).reduce((a, ch) => a + glyphW(ch), 0));
+  const per = (x1 - x0) / Math.max(0.1, tw.reduce((a, b) => a + b, 0) + (toks.length - 1) * 0.3);
+  let x = x0;
+  return toks.map((t, i) => {
+    const wx0 = x, wx1 = x + tw[i] * per; x = wx1 + 0.3 * per;
+    const b = by((wx0 + wx1) / 2);
+    return { text: t, bbox: { x0: wx0, y0: b - H, x1: wx1, y1: b + 0.2 * H }, confidence: 100, spaceAfter: i < toks.length - 1, fixed: true };
+  });
+}
+
+/** 사용자가 정한 내용(l.fixed)을 줄에 반영. undefined = 손대지 않음, '' = 지움, 원래와 같으면 '확인함' */
+function applyFix(l) {
+  l.deleted = false;
+  if (l.fixed === undefined) { l.words = l.origWords; return; }
+  const t = l.fixed.replace(/\s+/g, ' ').trim();
+  if (!t) { l.deleted = true; return; }
+  if (t === L.lineText({ words: l.origWords })) l.words = l.origWords.map((w) => ({ ...w, confidence: Math.max(w.confidence, 100), checked: true }));
+  else l.words = wordsFromText(l, t);
+}
+const effLines = (pd) => pd.lines.filter((l) => !l.deleted);
+
+/** 쪽 카드(신뢰도 표시·본문) 다시 그리기 */
+function renderPageResult(pd) {
+  const t = pageText(effLines(pd));
+  pd.text = t.txt; pd.low = t.low;
+  const fixed = pd.lines.filter((l) => l.fixed !== undefined).length;
+  const has = !!t.txt.trim();
+  pd.badge.className = 'badge';
+  pd.badge.textContent = has ? `신뢰도 ${pd.conf}%` + (t.low ? ` · 확인 필요 ${t.low}곳` : '') + (fixed ? ` · 확인·고침 ${fixed}줄` : '') : '글자 없음';
+  if (has) pd.badge.classList.add(t.low || !fixed ? confClass(pd.conf) : 'ok');
+  pd.card.querySelector('.txt').innerHTML = t.html || '(인식된 글자 없음)';
+}
+
+/** 검색 가능한 PDF·텍스트 파일을 만들어 결과 화면에 보여 준다(처음 인식 뒤, 고친 뒤 모두) */
+async function finishOcr(st, head) {
+  const doc = await PDFDocument.load(st.src.bytes, { updateMetadata: false });
+  doc.registerFontkit(window.fontkit);
+  const fonts = new L.FontSet(doc, await getFonts());
+  let added = 0;
+  const pds = st.results.filter((r) => !r.skipped);
+  for (const pd of pds) added += await L.addTextLayer(doc.getPage(pd.index), effLines(pd), pd.toPdf, fonts, { dir: pd.dir });
+  const outBytes = await doc.save();
+
+  const base = st.src.name.replace(/\.pdf$/i, '');
+  const fullText = st.results.map((r) => `===== ${r.page}쪽 =====\n` + (r.skipped ? '(기존 글자 있음 · 건너뜀)\n' : r.text)).join('\n');
+  const txtBytes = new TextEncoder().encode('\ufeff' + fullText);
+  const avg = pds.length ? Math.round(pds.reduce((a, r) => a + r.conf, 0) / pds.length) : 0;
+  const lows = pds.reduce((a, r) => a + r.low, 0);
+  const items = reviewItems(st);
+  let extra = '';
+  if (lows) extra += `<p class="warn">※ 신뢰도 70% 미만 낱말 ${lows}곳은 아래 쪽별 결과에 <mark>주황색</mark>으로 표시했습니다. 아래 <b>[확인 필요한 줄 고치기]</b>로 원본 사진을 보며 바로 고칠 수 있습니다.</p>`;
+  const lowPages = pds.filter((r) => r.conf < 65).map((r) => r.page);
+  if (lowPages.length) extra += `<p class="warn">※ ${lowPages.join(', ')}쪽은 신뢰도가 낮습니다. 손글씨이거나 글씨가 흐린 경우로 보입니다. 이 인식 엔진(Tesseract)은 인쇄된 글자용이라 손글씨는 거의 읽지 못합니다(Tesseract 공식 FAQ). 손글씨는 [확인 필요한 줄 고치기]로 직접 적어 넣으세요.</p>`;
+  if (st.reduced.length) extra += `<p class="warn">※ 메모리 보호를 위해 다음 쪽은 해상도를 낮춰 인식했습니다: ${st.reduced.join(', ')}</p>`;
+  if (st.noiseDropped.length) extra += `<p class="hint">※ 스캔 잡음으로 판단해 뺀 글자(한 글자·아주 작음·신뢰도 80% 미만): ${esc(st.noiseDropped.join(', '))}</p>`;
+  if (st.cropSkipped) extra += `<p class="hint">※ 확인 필요한 줄이 많아 처음 ${MAX_CROPS}줄만 고치기 화면에 넣었습니다(메모리 보호).</p>`;
+  if (fonts.missing) extra += `<p class="warn">※ 글꼴에 없는 글자 ${fonts.missing}개는 글자층에 넣지 못했습니다(텍스트 파일에는 들어 있음).</p>`;
+  showResult(
+    [{ name: `${base}_OCR.pdf`, bytes: outBytes }, { name: `${base}_OCR.txt`, bytes: txtBytes, type: 'text/plain' }],
+    head + `글자 인식 완료: ${pds.length}쪽 인식` + (st.results.length - pds.length ? `, ${st.results.length - pds.length}쪽 건너뜀` : '') +
+    (pds.length ? ` · 평균 신뢰도 ${avg}% · 낱말 ${added}개` : ''), extra);
+  // ZIP 버튼은 OCR 결과(PDF+TXT)에는 불필요하므로 숨김
+  const zipBtn = $('#resultActions').querySelector('.btn.primary'); if (zipBtn) zipBtn.remove();
+  if (items.length) {
+    const fb = document.createElement('button'); fb.className = 'btn primary'; fb.id = 'fixOpen';
+    const left = items.filter((x) => x.l.fixed === undefined).length;
+    fb.textContent = left ? `확인 필요한 줄 고치기 (${left}줄 남음)` : `고친 줄 다시 보기 (${items.length}줄)`;
+    fb.onclick = () => openFixer(st);
+    $('#resultActions').prepend(fb);
+  }
+  const copyBtn = document.createElement('button');
+  copyBtn.className = 'btn'; copyBtn.textContent = '텍스트 복사';
+  copyBtn.onclick = async () => { try { await navigator.clipboard.writeText(fullText); copyBtn.textContent = '복사됨'; } catch { alert('복사하지 못했습니다. 텍스트 파일로 저장해 주세요.'); } };
+  $('#resultActions').appendChild(copyBtn);
+}
+
+const reviewItems = (st) => st.results.filter((r) => !r.skipped).flatMap((pd) => pd.lines.filter((l) => l.crop).map((l) => ({ pd, l })));
+
+/** 확인 필요한 줄을 하나씩: 원본 줄 사진 + 인식 결과 → 사용자가 고침 */
+function openFixer(st) {
+  const items = reviewItems(st);
+  if (!items.length) return;
+  let k = Math.max(0, items.findIndex((x) => x.l.fixed === undefined));
+  let url = null, shown = '';
+  const ed = $('#fixEd'), ta = $('#fixText');
+  const show = () => {
+    const { pd, l } = items[k];
+    if (url) URL.revokeObjectURL(url);
+    url = URL.createObjectURL(l.crop);
+    $('#fixImg').src = url;
+    $('#fixPos').textContent = `${k + 1} / ${items.length} · ${pd.page}쪽` + (l.fixed !== undefined ? (l.fixed.trim() ? ' · 확인함' : ' · 지움') : '');
+    $('#fixOrig').innerHTML = l.origWords.map((w, i) => (w.confidence < LOW_CONF ? `<mark>${esc(w.text.trim())}</mark>` : esc(w.text.trim())) + (w.spaceAfter && i < l.origWords.length - 1 ? ' ' : '')).join('');
+    ta.value = shown = l.fixed !== undefined ? l.fixed : L.lineText({ words: l.origWords });
+    $('#fixPrev').disabled = k === 0;
+    $('#fixNext').textContent = k === items.length - 1 ? '마지막 줄 ✓' : '다음 ▶';
+  };
+  // [다음]은 '확인함'으로 저장. [이전]·[마치고]는 글자를 바꾼 경우에만 저장(보기만 한 줄은 확인한 것으로 치지 않음)
+  const save = (confirm) => { if (confirm || ta.value !== shown) items[k].l.fixed = ta.value; };
+  const finish = () => {
+    ed.hidden = true;
+    if (url) URL.revokeObjectURL(url);
+    const n = items.filter((x) => x.l.fixed !== undefined).length;
+    run('고친 내용 반영 중…', async () => {
+      for (const pd of st.results) if (!pd.skipped) { pd.lines.forEach(applyFix); renderPageResult(pd); }
+      await finishOcr(st, `확인·고친 줄 ${n}개를 반영했습니다. `);
+    });
+  };
+  $('#fixPrev').onclick = () => { save(false); if (k > 0) { k--; show(); } };
+  $('#fixNext').onclick = () => { save(true); if (k < items.length - 1) { k++; show(); ta.focus(); } else finish(); };
+  $('#fixDel').onclick = () => { ta.value = ''; save(true); if (k < items.length - 1) { k++; show(); } else finish(); };
+  $('#fixDone').onclick = () => { save(false); finish(); };
+  // 크게 보기: 첫 번째 '확인 필요' 낱말이 화면 왼쪽 1/4 쯤에 오도록 옮긴다
+  const scrollToLow = () => {
+    const b = $('#fixImgBox'), l = items[k].l;
+    if (!b.classList.contains('big') || !l.cropX) { b.scrollLeft = 0; return; }
+    const w = l.origWords.find((x) => x.confidence < LOW_CONF) || l.origWords[0];
+    const f = (w.bbox.x0 - l.cropX[0]) / (l.cropX[1] - l.cropX[0]);
+    b.scrollLeft = Math.max(0, f * b.scrollWidth - b.clientWidth / 4);
+  };
+  $('#fixImg').onload = scrollToLow;
+  $('#fixZoom').onclick = () => { const b = $('#fixImgBox'); b.classList.toggle('big'); $('#fixZoom').textContent = b.classList.contains('big') ? '작게 보기' : '크게 보기'; scrollToLow(); };
+  ta.onkeydown = (e) => { if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); $('#fixNext').click(); } };
+  ed.hidden = false;
+  show();
+}
+
 /** 인식용 전처리 이미지(캔버스) 만들기. kind: 'median'(잡음 제거) | 'adaptive'(조명 보정 이진화).
  *  결과 PDF 의 원본 이미지에는 쓰지 않는다. 계산은 preprocess.js(시험에 쓴 것과 같은 코드). */
 function prepCanvas(src, kind) {
@@ -564,44 +751,50 @@ $('#ocrRun').addEventListener('click', () => {
   try { indices = C.parseRanges($('#ocrRanges').value, ocrSrc.pages).flat(); } catch (e) { return alert(e.message); }
   indices = [...new Set(indices)].sort((a, b) => a - b);
   $('#ocrPages').innerHTML = '';
-  let cancelled = false;
+  let cancelled = false, pdf = null;
+  // 인식 중인 그림들. 취소하면 바로 비운다(멈춘 인식 작업이 큰 그림을 붙잡고 메모리를 차지하지 않게)
+  const live = new Set();
+  const track = (c) => { live.add(c); return c; };
+  // 기다린 일이 끝난 뒤 취소됐으면 더 진행하지 않는다(취소 뒤 화면을 건드리지 않게)
+  const step = async (p) => { const v = await p; if (cancelled) throw cancelError(); return v; };
 
   run('글자 인식 준비 중…', async () => {
-    cancelFn = async () => {
+    cancelFn = () => {
       cancelled = true;
-      $('#busyMsg').textContent = '취소하는 중…';
-      if (worker) { const w = worker; worker = null; workerLang = null; await w.terminate(); }
+      if (worker) { const w = worker; worker = null; workerLang = null; killedWorkers++; w.terminate(); }
+      if (pdf) { pdf.destroy().catch(() => {}); pdf = null; }
+      live.forEach((c) => { c.width = c.height = 0; }); live.clear();
+      document.querySelectorAll('#ocrPages .badge').forEach((x) => { if (x.textContent === '대기') x.textContent = '취소됨'; });
     };
     $('#busySub').textContent = '인식 모델 불러오는 중 (처음 한 번은 오래 걸립니다)';
     let stage = '';
-    const w = await getWorker(lang, (m) => {
+    const w = await step(getWorker(lang, (m) => {
       if (m.status === 'recognizing text') $('#busySub').textContent = `${stage} · 인식 ${Math.round(m.progress * 100)}%`;
       else if (m.status && m.progress !== undefined && !stage) $('#busySub').textContent = `${m.status} ${Math.round(m.progress * 100)}%`;
-    });
+    }));
 
-    const pdf = await pdfjsLib.getDocument({
+    pdf = await step(pdfjsLib.getDocument({
       data: ocrSrc.bytes.slice(), cMapUrl: abs('lib/pdfjs/cmaps/'), cMapPacked: true,
       standardFontDataUrl: abs('lib/pdfjs/standard_fonts/'), isEvalSupported: false,
-    }).promise;
-    const doc = await PDFDocument.load(ocrSrc.bytes, { updateMetadata: false });
-    doc.registerFontkit(window.fontkit);
-    const fonts = new L.FontSet(doc, await getFonts());
-
+      // 브라우저 내장 JPEG 해독기(ImageDecoder)는 사진의 EXIF 회전 정보를 한 번 더 적용해, 회전 행렬로 놓인 휴대폰 사진 쪽이
+      // 90° 돌아간 그림이 된다(시험으로 확인). pdf.js 자체 해독기는 PDF 규칙대로 그려 poppler 와 같은 결과를 낸다.
+      isImageDecoderSupported: false,
+    }).promise);
     const results = [];
-    let added = 0, reduced = [];
+    let reduced = [], cropCount = 0, cropSkipped = 0;
     const noiseDropped = [];
     for (let k = 0; k < indices.length; k++) {
-      if (cancelled) throw Object.assign(new Error('취소됨'), { cancelled: true });
+      if (cancelled) throw cancelError();
       const i = indices[k];
       const card = pageCard(i + 1);
       const badge = card.querySelector('.badge');
       progress(k, indices.length);
       $('#busyMsg').textContent = `글자 인식 중… (${k + 1} / ${indices.length})`;
       stage = `${i + 1}쪽`;
-      const page = await pdf.getPage(i + 1);
+      const page = await step(pdf.getPage(i + 1));
 
       if (skip) {
-        const tc = await page.getTextContent();
+        const tc = await step(page.getTextContent());
         if (tc.items.some((t) => t.str && t.str.trim())) {
           badge.textContent = '글자 있음 · 건너뜀';
           card.querySelector('.txt').textContent = '이 쪽에는 이미 글자 정보가 있어 인식하지 않았습니다.';
@@ -612,7 +805,7 @@ $('#ocrRun').addEventListener('click', () => {
       }
 
       // 기준 해상도 = 스캔 이미지의 원래 해상도(너무 낮거나 높으면 200~600 DPI 로). 확대를 고르면 그 배수.
-      const nd = await nativeDpi(page);
+      const nd = await step(nativeDpi(page));
       const dpi = nd ? Math.min(600, Math.max(200, Math.round(nd))) : 300;
       const zoom = zoomOpt === 'auto' ? 1 : parseFloat(zoomOpt);
       let dpiNote = (nd ? `원본 ${Math.round(nd)} DPI` : '이미지 없음 → 300 DPI') + (zoom !== 1 ? ` × ${zoom}배 확대` : '');
@@ -623,12 +816,12 @@ $('#ocrRun').addEventListener('click', () => {
         vp = page.getViewport({ scale });
         reduced.push(`${i + 1}쪽(${Math.round(scale * 72)} DPI)`);
       }
-      const canvas = document.createElement('canvas');
+      const canvas = track(document.createElement('canvas'));
       canvas.width = Math.floor(vp.width); canvas.height = Math.floor(vp.height);
       const ctx = canvas.getContext('2d', { alpha: false });
       ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, canvas.width, canvas.height);
       $('#busySub').textContent = `${stage} · 페이지 그리는 중`;
-      await page.render({ canvasContext: ctx, viewport: vp }).promise;
+      await step(page.render({ canvasContext: ctx, viewport: vp }).promise);
 
       // 기울기 보정: 글줄이 비스듬하면 tesseract 가 한 줄을 두 덩어리로 갈라 읽어 순서·정확도가 나빠진다(시험으로 확인).
       // 인식용 이미지만 바로 세우고, 찾은 글자 위치는 원래 쪽 좌표로 되돌려 글자층을 얹는다.
@@ -636,21 +829,21 @@ $('#ocrRun').addEventListener('click', () => {
       let toPdf = (x, y) => vp.convertToPdfPoint(x, y);
       if (deskew) {
         $('#busySub').textContent = `${stage} · 기울기 재는 중`;
-        await nextFrame();
+        await step(nextFrame());
         const sk = measureSkew(canvas);
         if (Math.abs(sk.deg) >= SKEW_MIN_DEG && sk.gain >= SKEW_MIN_GAIN) {
           const r = rotateCanvas(canvas, sk.deg, MAX_PIXELS);
           canvas.width = canvas.height = 0;
-          base = r.canvas; ocrDpi = scale * 72 * r.k;
+          base = track(r.canvas); ocrDpi = scale * 72 * r.k;
           toPdf = (x, y) => { const [ox, oy] = r.unrot(x, y); return vp.convertToPdfPoint(ox, oy); };
           skewNote = ` · 기울기 ${sk.deg > 0 ? '+' : ''}${sk.deg}° 바로 세워 인식`;
         }
       }
 
-      await w.setParameters({ user_defined_dpi: String(Math.round(ocrDpi)), tessedit_pageseg_mode: '3' });
+      await step(w.setParameters({ user_defined_dpi: String(Math.round(ocrDpi)), tessedit_pageseg_mode: '3' }));
       // 1차: 그린 그대로 인식
       $('#busySub').textContent = `${stage} · 1차 인식`;
-      let res = await w.recognize(base, {}, { text: true, blocks: true });
+      let res = await step(w.recognize(base, {}, { text: true, blocks: true }));
       let lines = L.linesFromBlocks(res.data.blocks);
       let pass = '원본';
 
@@ -658,13 +851,13 @@ $('#ocrRun').addEventListener('click', () => {
         // 2차·3차: 잡음 제거, 조명 보정 이미지로 다시 인식 → 품질 점수(신뢰도×글자 수 합)가 가장 높은 결과 채택
         let best = L.qualityScore(lines);
         for (const [kind, label] of [['median', '잡음 제거'], ['adaptive', '조명 보정']]) {
-          if (cancelled) throw Object.assign(new Error('취소됨'), { cancelled: true });
+          if (cancelled) throw cancelError();
           stage = `${i + 1}쪽 ${kind === 'median' ? '2차' : '3차'}(${label})`;
           $('#busySub').textContent = `${stage} 준비`;
-          await nextFrame();
-          const pc = prepCanvas(base, kind);
-          const r2 = await w.recognize(pc, {}, { text: true, blocks: true });
-          pc.width = pc.height = 0;
+          await step(nextFrame());
+          const pc = track(prepCanvas(base, kind));
+          const r2 = await step(w.recognize(pc, {}, { text: true, blocks: true }));
+          pc.width = pc.height = 0; live.delete(pc);
           const l2 = L.linesFromBlocks(r2.data.blocks);
           const sc = L.qualityScore(l2);
           if (sc > best) { best = sc; res = r2; lines = l2; pass = label; }
@@ -681,51 +874,32 @@ $('#ocrRun').addEventListener('click', () => {
       // (기울어진 줄을 회전 글자로 쓰는 것보다 여러 보기 프로그램에서 줄을 바르게 읽음 — 시험으로 확인).
       const o0 = vp.convertToPdfPoint(0, 0), o1 = vp.convertToPdfPoint(1, 0);
       const ol = Math.hypot(o1[0] - o0[0], o1[1] - o0[1]);
-      const n = await L.addTextLayer(doc.getPage(i), lines, toPdf, fonts, { dir: [(o1[0] - o0[0]) / ol, (o1[1] - o0[1]) / ol] });
-      added += n;
-
-      const t = pageText(lines);
+      const dir = [(o1[0] - o0[0]) / ol, (o1[1] - o0[1]) / ol];
       const conf = Math.round(res.data.confidence || 0);
-      badge.textContent = n ? `신뢰도 ${conf}%` + (t.low ? ` · 확인 필요 ${t.low}곳` : '') : '글자 없음';
+      // 고치기 화면용: 신뢰도 낮은 낱말이 있는 줄은 원본 줄 사진을 잘라 둔다(인식에 쓴 그림에서, 메모리 보호로 최대 MAX_CROPS 줄)
+      for (const l of lines) {
+        l.origWords = l.words;
+        if (l.words.some((x) => x.confidence < LOW_CONF)) {
+          if (cropCount < MAX_CROPS) { l.crop = await step(cropLine(base, l)); cropCount++; } else cropSkipped++;
+        }
+      }
       badge.title = `인식 해상도 ${Math.round(ocrDpi)} DPI` + (dpiNote ? ` (${dpiNote})` : '') + skewNote + ` · 채택: ${pass} 이미지`;
       card.querySelector('.meta').textContent = badge.title; // 휴대폰에서는 title 이 안 보이므로 본문에도 표시
-      if (n) badge.classList.add(confClass(conf));
-      card.querySelector('.txt').innerHTML = t.html || '(인식된 글자 없음)';
-      results.push({ page: i + 1, conf, low: t.low, text: t.txt, dpi: Math.round(ocrDpi) });
+      const pd = { page: i + 1, index: i, lines, toPdf, dir, conf, card, badge, dpi: Math.round(ocrDpi) };
+      renderPageResult(pd);
+      results.push(pd);
 
       canvas.width = canvas.height = 0;
       base.width = base.height = 0;
+      live.clear();
       page.cleanup();
     }
+    await step(pdf.destroy()); pdf = null;
+    ocrState = { src: ocrSrc, results, reduced, noiseDropped, cropSkipped };
     progress(indices.length, indices.length, '저장하는 중');
     $('#busyMsg').textContent = '검색 가능한 PDF 만드는 중…';
     await nextFrame();
-    const outBytes = await doc.save();
-    await pdf.destroy();
-
-    const base = ocrSrc.name.replace(/\.pdf$/i, '');
-    const fullText = results.map((r) => `===== ${r.page}쪽 =====\n` + (r.skipped ? '(기존 글자 있음 · 건너뜀)\n' : r.text)).join('\n');
-    const txtBytes = new TextEncoder().encode('﻿' + fullText);
-    const done = results.filter((r) => !r.skipped);
-    const avg = done.length ? Math.round(done.reduce((a, r) => a + r.conf, 0) / done.length) : 0;
-    const lows = done.reduce((a, r) => a + r.low, 0);
-    let extra = '';
-    if (lows) extra += `<p class="warn">※ 신뢰도 70% 미만 낱말 ${lows}곳은 아래 쪽별 결과에 <mark>주황색</mark>으로 표시했습니다. 원본과 대조해 보세요.</p>`;
-    const lowPages = done.filter((r) => r.conf < 65).map((r) => r.page);
-    if (lowPages.length) extra += `<p class="warn">※ ${lowPages.join(', ')}쪽은 신뢰도가 낮습니다. 손글씨이거나 글씨가 흐린 경우로 보입니다. 이 인식 엔진(Tesseract)은 인쇄된 글자용이라 손글씨는 거의 읽지 못합니다(Tesseract 공식 FAQ). 인쇄된 부분만 믿고 쓰세요.</p>`;
-    if (reduced.length) extra += `<p class="warn">※ 메모리 보호를 위해 다음 쪽은 해상도를 낮춰 인식했습니다: ${reduced.join(', ')}</p>`;
-    if (noiseDropped.length) extra += `<p class="hint">※ 스캔 잡음으로 판단해 뺀 글자(한 글자·아주 작음·신뢰도 80% 미만): ${esc(noiseDropped.join(', '))}</p>`;
-    if (fonts.missing) extra += `<p class="warn">※ 글꼴에 없는 글자 ${fonts.missing}개는 글자층에 넣지 못했습니다(텍스트 파일에는 들어 있음).</p>`;
-    const copyBtn = document.createElement('button');
-    showResult(
-      [{ name: `${base}_OCR.pdf`, bytes: outBytes }, { name: `${base}_OCR.txt`, bytes: txtBytes, type: 'text/plain' }],
-      `글자 인식 완료: ${done.length}쪽 인식` + (results.length - done.length ? `, ${results.length - done.length}쪽 건너뜀` : '') +
-      (done.length ? ` · 평균 신뢰도 ${avg}% · 낱말 ${added}개` : ''), extra);
-    copyBtn.className = 'btn'; copyBtn.textContent = '텍스트 복사';
-    copyBtn.onclick = async () => { try { await navigator.clipboard.writeText(fullText); copyBtn.textContent = '복사됨'; } catch { alert('복사하지 못했습니다. 텍스트 파일로 저장해 주세요.'); } };
-    $('#resultActions').appendChild(copyBtn);
-    // ZIP 버튼은 OCR 결과(PDF+TXT)에는 불필요하므로 숨김
-    const zipBtn = $('#resultActions').querySelector('.btn.primary'); if (zipBtn) zipBtn.remove();
+    await finishOcr(ocrState, '');
   }, true);
 });
 

@@ -87,3 +87,14 @@ footer { text-align: center; color: var(--muted); font-size: .8rem; padding: 20p
   box-shadow: 0 4px 16px rgba(0,0,0,.25); font-size: .95rem; }
 .updatebar[hidden] { display: none; }
 .updatebar .btn { background: #fff; color: #1e3a5f; border: 0; padding: 8px 14px; border-radius: 8px; font-weight: 600; }
+
+.fix { position: fixed; inset: 0; background: #111; z-index: 30; display: flex; flex-direction: column; }
+.fix[hidden] { display: none; }
+.fiximg { background: #fff; overflow: auto; max-height: 38vh; min-height: 90px; display: flex; align-items: center; }
+.fiximg img { width: 100%; height: auto; display: block; }
+.fiximg.big img { width: 260%; max-width: none; }
+.fixbody { background: var(--bg, #f4f6f9); flex: 1; overflow: auto; padding: 12px 14px calc(12px + env(safe-area-inset-bottom)); }
+.fixbody .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-bottom: 8px; }
+#fixText { width: 100%; font: inherit; font-size: 1.15rem; line-height: 1.45; padding: 10px; border-radius: 8px; border: 1px solid var(--line, #ccd); box-sizing: border-box; }
+.fixbtns .btn { flex: 1; white-space: nowrap; padding-left: 6px; padding-right: 6px; }
+#fixOrig mark { background: #ffe0b2; }

@@ -273,5 +273,5 @@
     return count;
   }
 
-  return { FontSet, linesFromBlocks, textHeight, mergeFragments, dropNoise, applySpacing, qualityScore, lineText, addTextLayer };
+  return { FontSet, linesFromBlocks, baseFn, textHeight, mergeFragments, dropNoise, applySpacing, qualityScore, lineText, addTextLayer };
 });

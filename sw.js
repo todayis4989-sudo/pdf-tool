@@ -1,14 +1,14 @@
 /* 오프라인 캐시용 서비스 워커 (tools/gen_sw.py 가 생성 — 직접 고치지 말 것) */
-const VERSION = 'cb1ae8034d67';
+const VERSION = 'b3cad3910962';
 const CACHE = 'pdf-tool-' + VERSION;
-const ASSETS = [["./","ff9c4e08b88ae16c"],
+const ASSETS = [["./","4f3971da3c4c6270"],
 [".nojekyll","e3b0c44298fc1c14"],
-["app.css","a24faa210ffb0e2c"],
-["app.js","ac085dcab42a71a8"],
+["app.css","dea68bf8bf0192a3"],
+["app.js","8255302e39d538e4"],
 ["imgpdf.js","a5a4b3be960709ee"],
 ["licenses.html","066b8178b497e223"],
 ["manifest.webmanifest","d32576db3bc4682f"],
-["ocrlayer.js","51bfe1e1026c920d"],
+["ocrlayer.js","b171668c1e610de3"],
 ["pdfcore.js","7ddc49b5301bd6fb"],
 ["preprocess.js","4a8025b6bb127cf2"],
 ["scan.js","0af1f23071787263"],
@@ -222,7 +222,7 @@ const ASSETS = [["./","ff9c4e08b88ae16c"],
 ["lib/tesseract/core/LICENSE","c6596eb7be8581c1"],
 ["lib/tesseract/core/tesseract-core-lstm.wasm.js","775a35df6f2ae100"],
 ["lib/tesseract/core/tesseract-core-simd-lstm.wasm.js","9d7c43fb206dc9f4"],
-["index.html","ff9c4e08b88ae16c"]];
+["index.html","4f3971da3c4c6270"]];
 
 async function tell(msg) {
   for (const c of await self.clients.matchAll({ includeUncontrolled: true })) c.postMessage(msg);

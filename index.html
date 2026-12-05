@@ -20,6 +20,7 @@
 <nav class="tabs" role="tablist">
   <button role="tab" data-tab="merge" class="on">합치기</button>
   <button role="tab" data-tab="split">쪼개기</button>
+  <button role="tab" data-tab="photo">사진→PDF</button>
   <button role="tab" data-tab="ocr">글자 인식</button>
 </nav>
 
@@ -53,6 +54,26 @@
     <button id="splitRun" class="btn primary block">쪼개기</button>
   </section>
 
+  <!-- 사진 → PDF -->
+  <section id="photo" class="panel">
+    <label class="btn primary block">사진 추가<input type="file" id="photoFiles" accept="image/*" multiple hidden></label>
+    <p class="hint">사진 한 장이 한 쪽이 됩니다. 위에서부터 순서대로 묶입니다. 핸드폰을 세로로 들고 찍은 사진도 자동으로 바로 세웁니다.</p>
+    <ol id="photoList" class="list"></ol>
+    <fieldset>
+      <legend>보정</legend>
+      <label class="opt"><input type="radio" name="pmode" value="none" checked> 원본 그대로 <span class="hint">(화질 손실 0 — 사진 데이터를 그대로 넣음)</span></label>
+      <label class="opt"><input type="radio" name="pmode" value="bw"> 문서 스캔 — 흑백 선명 <span class="hint">(그림자 제거·글씨 또렷. 서류·손글씨에 권장)</span></label>
+      <label class="opt"><input type="radio" name="pmode" value="gray"> 문서 스캔 — 회색조 <span class="hint">(그림자 제거, 연필·흐린 글씨 보존)</span></label>
+      <label class="opt"><input type="radio" name="pmode" value="color"> 문서 스캔 — 컬러 <span class="hint">(그림자 제거, 색 도장·형광펜 보존)</span></label>
+      <p class="hint">문서 스캔은 종이 네 모서리를 찾아 반듯하게 펴고 배경을 하얗게 만듭니다. 사진마다 <b>[모서리 맞추기]</b>로 확인·수정하세요. 보정 결과는 원본 해상도로 계산하고 추가 압축 손실이 없는 PNG로 넣습니다(보정 자체는 이미지를 새로 만드는 작업입니다).</p>
+      <label class="field">용지 크기
+        <select id="photoPage"><option value="auto" selected>자동 — A4 비율에 가까우면 A4에 꽉 맞춤, 아니면 사진 비율 그대로</option><option value="a4fill">A4에 꽉 맞춤 (문서)</option><option value="a4">A4 용지에 넣기 (남는 곳 흰 여백)</option><option value="fit">사진 비율 그대로</option></select></label>
+    </fieldset>
+    <label class="field">저장할 파일 이름<input id="photoName" placeholder="사진.pdf"></label>
+    <label class="opt"><input type="checkbox" id="photoOcr"> 만든 뒤 바로 글자 인식 (검색·복사되는 PDF로)</label>
+    <button id="photoRun" class="btn primary block">PDF 만들기</button>
+  </section>
+
   <!-- OCR -->
   <section id="ocr" class="panel">
     <label class="btn primary block">글자를 인식할 PDF 선택<input type="file" id="ocrFile" accept="application/pdf,.pdf" hidden></label>
@@ -61,12 +82,13 @@
       <legend>설정</legend>
       <label class="field">인식 언어
         <select id="ocrLang"><option value="kor+eng" selected>한국어 + 영어 (권장)</option><option value="kor">한국어만</option><option value="eng">영어만</option></select></label>
-      <label class="field">인식 해상도
-        <select id="ocrDpi"><option value="auto" selected>자동 — 스캔 원본 해상도 그대로 (권장)</option><option value="300">300 DPI</option><option value="400">400 DPI</option><option value="600">600 DPI (메모리 많이 씀)</option></select></label>
+      <label class="field">인식 배율(확대)
+        <select id="ocrScale"><option value="auto" selected>확대 안 함 — 스캔·사진 원본 해상도 그대로 (권장)</option><option value="1.5">1.5배 확대</option><option value="2">2배 확대</option><option value="3">3배 확대 (메모리 많이 씀)</option></select></label>
       <label class="field">인식할 페이지 (비우면 전체)<input id="ocrRanges" placeholder="예: 1-5, 9"></label>
-      <label class="opt"><input type="checkbox" id="ocrPrecise" checked> 정밀 모드 — 원본과 잡음 제거 이미지로 두 번 인식해 더 나은 결과를 채택 (시간 2배)</label>
+      <label class="opt"><input type="checkbox" id="ocrPrecise" checked> 정밀 모드 — 원본·잡음 제거·조명 보정 이미지로 세 번 인식해 가장 나은 결과를 채택 (시간 약 3배)</label>
+      <label class="opt"><input type="checkbox" id="ocrDeskew" checked> 기울어진 쪽 바로 세워 인식 — 사진·스캔이 비스듬하면 기울기를 재서 인식용 이미지만 바로 세웁니다 (PDF 원본 이미지는 그대로)</label>
       <label class="opt"><input type="checkbox" id="ocrSkip" checked> 이미 글자가 들어 있는 쪽은 건너뛰기</label>
-      <p class="hint">가장 정확한 인식 모델(Tesseract tessdata_best)을 씁니다. '자동'은 쪽마다 스캔 이미지의 원래 해상도를 읽어 그대로 인식합니다 — 시험에서 원본보다 키워 인식하면 오히려 정확도가 떨어졌습니다. 휴대폰에서는 한 쪽에 수십 초 걸릴 수 있으니 처리 중에는 화면을 켜 두세요.</p>
+      <p class="hint">가장 정확한 인식 모델(Tesseract tessdata_best)을 씁니다. 기본은 쪽마다 스캔·사진 이미지의 원래 해상도를 읽어 그대로 인식합니다. 시험에서 보통 크기 글자는 키울수록 정확도가 떨어졌습니다(Tesseract 공식 문서도 글자가 너무 크면 부정확하다고 함). 다만 작은 글씨는 2배 확대가 조금 나은 경우가 있었으니, 작은 글씨가 잘 안 읽히면 확대 배율을 골라 결과를 비교해 보세요. 쪽마다 실제로 쓴 해상도·배율은 결과 카드에 표시됩니다. 휴대폰에서는 한 쪽에 수십 초 걸릴 수 있으니 처리 중에는 화면을 켜 두세요.</p>
     </fieldset>
     <button id="ocrRun" class="btn primary block">글자 인식 시작</button>
     <div id="ocrPages" class="pages"></div>
@@ -80,6 +102,15 @@
     <ul id="resultList" class="files"></ul>
   </section>
 </main>
+
+<div id="quadEd" class="quad" hidden>
+  <div class="quadbar"><b>모서리 맞추기</b><span class="hint">파란 점 4개를 종이 모서리로 끄세요</span></div>
+  <div class="quadwrap"><canvas id="quadCv"></canvas><canvas id="quadLoupe" width="160" height="160"></canvas></div>
+  <div class="row quadbtns">
+    <button class="btn" id="quadAuto">자동 찾기</button><button class="btn" id="quadFull">사진 전체</button>
+    <button class="btn" id="quadCancel">취소</button><button class="btn primary" id="quadOk">확인</button>
+  </div>
+</div>
 
 <div id="busy" class="busy" hidden>
   <div class="box">
@@ -98,6 +129,9 @@
 <script src="lib/tesseract/tesseract.min.js"></script>
 <script src="pdfcore.js"></script>
 <script src="ocrlayer.js"></script>
+<script src="preprocess.js"></script>
+<script src="imgpdf.js"></script>
+<script src="scan.js"></script>
 <script type="module" src="app.js"></script>
 </body>
 </html>

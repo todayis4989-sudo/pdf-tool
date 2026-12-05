@@ -176,6 +176,213 @@ $('#splitRun').addEventListener('click', () => {
   });
 });
 
+/* ---------- 사진 → PDF ---------- */
+const photoItems = []; // {name, bytes, type, w, h(바로 세운 크기), prev(미리보기 캔버스), thumb, quad, auto, quadSrc}
+const MAX_SCAN_PIXELS = 40e6; // 문서 보정 계산 상한(메모리 보호)
+
+function canvasFromBitmap(bmp, maxSide) {
+  const s = Math.min(1, maxSide / Math.max(bmp.width, bmp.height));
+  const c = document.createElement('canvas');
+  c.width = Math.max(1, Math.round(bmp.width * s)); c.height = Math.max(1, Math.round(bmp.height * s));
+  const ctx = c.getContext('2d'); ctx.imageSmoothingQuality = 'high'; ctx.drawImage(bmp, 0, 0, c.width, c.height);
+  return c;
+}
+const fullQuad = (w, h) => [{ x: 0, y: 0 }, { x: w, y: 0 }, { x: w, y: h }, { x: 0, y: h }];
+const scaleQuad = (q, k) => q.map((p) => ({ x: p.x * k, y: p.y * k }));
+const decodeImage = (bytes, type, opts = {}) =>
+  createImageBitmap(new Blob([bytes], { type: type || 'image/jpeg' }), { imageOrientation: 'from-image', ...opts });
+
+function renderPhotos() {
+  const ol = $('#photoList'); ol.innerHTML = '';
+  photoItems.forEach((it, i) => {
+    const li = document.createElement('li');
+    const src = { auto: '자동으로 찾음', full: '사진 전체', manual: '직접 맞춤' }[it.quadSrc];
+    li.innerHTML = `<div class="thumbrow"><span class="tc"></span><div><div class="name">${i + 1}. ${esc(it.name)}</div>
+      <div class="meta">${it.w}×${it.h}px · ${fmtSize(it.bytes.length)} · 모서리: ${src}</div></div></div>
+      <div class="ctrl"><button class="btn grow">모서리 맞추기</button>
+      <button class="btn" title="위로">▲</button><button class="btn" title="아래로">▼</button><button class="btn" title="빼기">✕</button></div>`;
+    li.querySelector('.tc').appendChild(it.thumb);
+    const [ed, up, dn, rm] = li.querySelectorAll('button');
+    ed.onclick = () => editQuad(it).then(renderPhotos);
+    up.onclick = () => { if (i > 0) { [photoItems[i - 1], photoItems[i]] = [photoItems[i], photoItems[i - 1]]; renderPhotos(); } };
+    dn.onclick = () => { if (i < photoItems.length - 1) { [photoItems[i + 1], photoItems[i]] = [photoItems[i], photoItems[i + 1]]; renderPhotos(); } };
+    rm.onclick = () => { photoItems.splice(i, 1); renderPhotos(); };
+    ol.appendChild(li);
+  });
+  if (photoItems.length && !$('#photoName').value) $('#photoName').placeholder = photoItems[0].name.replace(/\.[^.]+$/, '') + '.pdf';
+}
+
+$('#photoFiles').addEventListener('change', async (ev) => {
+  const files = [...ev.target.files]; ev.target.value = '';
+  await run('사진 읽는 중…', async () => {
+    const errs = [];
+    for (let k = 0; k < files.length; k++) {
+      const f = files[k];
+      progress(k, files.length, `${k + 1} / ${files.length}`);
+      const bytes = await readFile(f);
+      let bmp;
+      try { bmp = await decodeImage(bytes, f.type); }
+      catch { errs.push(`${f.name}: 이 기기에서 열 수 없는 형식입니다(예: HEIC). 카메라 설정에서 JPG로 저장하거나 JPG로 바꿔 주세요.`); continue; }
+      const it = { name: f.name, bytes, type: f.type, w: bmp.width, h: bmp.height,
+        prev: canvasFromBitmap(bmp, 1400), thumb: canvasFromBitmap(bmp, 128) };
+      bmp.close();
+      const pd = it.prev.getContext('2d').getImageData(0, 0, it.prev.width, it.prev.height);
+      const det = window.Scan.detectQuad(pd.data, it.prev.width, it.prev.height);
+      const k2 = it.w / it.prev.width;
+      it.auto = det.found ? scaleQuad(det.quad, k2) : null;
+      it.quad = it.auto || fullQuad(it.w, it.h);
+      it.quadSrc = det.found ? 'auto' : 'full';
+      photoItems.push(it);
+      await nextFrame();
+    }
+    renderPhotos();
+    if (errs.length) alert(errs.join('\n\n'));
+  });
+});
+
+/** 모서리 편집기: 손가락으로 네 점을 끈다. 끄는 동안 손가락 아래를 3배 확대해 보여 준다. */
+function editQuad(it) {
+  return new Promise((resolve) => {
+    const ed = $('#quadEd'), cv = $('#quadCv'), lp = $('#quadLoupe');
+    ed.hidden = false;
+    const wrap = cv.parentElement;
+    const dpr = window.devicePixelRatio || 1;
+    const pad = 26; // 모서리 점이 가장자리에서 잘리지 않고 손가락으로 잡히도록 둘레 여백
+    const fit = Math.min((wrap.clientWidth - 2 * pad - 8) / it.prev.width, (wrap.clientHeight - 2 * pad - 8) / it.prev.height);
+    const cw = it.prev.width * fit, ch = it.prev.height * fit;
+    cv.style.width = cw + 2 * pad + 'px'; cv.style.height = ch + 2 * pad + 'px';
+    cv.width = Math.round((cw + 2 * pad) * dpr); cv.height = Math.round((ch + 2 * pad) * dpr);
+    const ctx = cv.getContext('2d');
+    const k = cw / it.w; // 원본 px → 화면 px
+    let q = it.quad.map((p) => ({ ...p })), drag = -1, src = it.quadSrc;
+    const draw = () => {
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      ctx.fillStyle = '#111'; ctx.fillRect(0, 0, cw + 2 * pad, ch + 2 * pad);
+      ctx.setTransform(dpr, 0, 0, dpr, pad * dpr, pad * dpr);
+      ctx.drawImage(it.prev, 0, 0, cw, ch);
+      ctx.beginPath(); q.forEach((p, i) => (i ? ctx.lineTo(p.x * k, p.y * k) : ctx.moveTo(p.x * k, p.y * k))); ctx.closePath();
+      ctx.fillStyle = 'rgba(45,108,223,.12)'; ctx.fill(); ctx.lineWidth = 2; ctx.strokeStyle = '#2d6cdf'; ctx.stroke();
+      q.forEach((p, i) => { ctx.beginPath(); ctx.arc(p.x * k, p.y * k, i === drag ? 16 : 13, 0, 7); ctx.fillStyle = 'rgba(45,108,223,.55)'; ctx.fill(); ctx.lineWidth = 3; ctx.strokeStyle = '#fff'; ctx.stroke(); });
+    };
+    const loupe = (p) => {
+      const lc = lp.getContext('2d'), z = 3, r = 80, pk = it.prev.width / it.w;
+      lc.fillStyle = '#000'; lc.fillRect(0, 0, 160, 160);
+      lc.imageSmoothingEnabled = false;
+      lc.drawImage(it.prev, p.x * pk - r / z, p.y * pk - r / z, (2 * r) / z, (2 * r) / z, 0, 0, 160, 160);
+      lc.strokeStyle = '#ff3b30'; lc.lineWidth = 1.5; lc.beginPath(); lc.moveTo(80, 60); lc.lineTo(80, 100); lc.moveTo(60, 80); lc.lineTo(100, 80); lc.stroke();
+      lp.style.display = 'block';
+      // 손가락과 반대쪽 위 구석에 표시
+      lp.style.left = p.x * k < cw / 2 ? 'auto' : '8px'; lp.style.right = p.x * k < cw / 2 ? '8px' : 'auto';
+    };
+    const at = (e) => { const r = cv.getBoundingClientRect(); return { x: (e.clientX - r.left - pad) / k, y: (e.clientY - r.top - pad) / k }; };
+    const down = (e) => {
+      const p = at(e); let best = -1, bd = 48 / k;
+      q.forEach((c, i) => { const d = Math.hypot(c.x - p.x, c.y - p.y); if (d < bd) { bd = d; best = i; } });
+      if (best >= 0) { drag = best; cv.setPointerCapture(e.pointerId); loupe(q[drag]); draw(); }
+    };
+    const move = (e) => {
+      if (drag < 0) return;
+      const p = at(e);
+      q[drag] = { x: Math.min(it.w, Math.max(0, p.x)), y: Math.min(it.h, Math.max(0, p.y)) };
+      src = 'manual'; loupe(q[drag]); draw();
+    };
+    const up = () => { drag = -1; lp.style.display = 'none'; draw(); };
+    cv.onpointerdown = down; cv.onpointermove = move; cv.onpointerup = up; cv.onpointercancel = up;
+    const close = (save) => {
+      if (save) {
+        if (window.Scan.polyArea(q) < 0.02 * it.w * it.h) { alert('네 점이 너무 가깝습니다. 종이 모서리에 맞춰 주세요.'); return; }
+        it.quad = q; it.quadSrc = src;
+      }
+      ed.hidden = true; cv.onpointerdown = cv.onpointermove = cv.onpointerup = cv.onpointercancel = null; resolve();
+    };
+    $('#quadAuto').onclick = () => { if (!it.auto) return alert('종이 경계를 자동으로 찾지 못했습니다. 점을 직접 끌어 맞춰 주세요.'); q = it.auto.map((p) => ({ ...p })); src = 'auto'; draw(); };
+    $('#quadFull').onclick = () => { q = fullQuad(it.w, it.h); src = 'full'; draw(); };
+    $('#quadCancel').onclick = () => close(false);
+    $('#quadOk').onclick = () => close(true);
+    draw();
+  });
+}
+
+const canvasToPng = (c) => new Promise((res, rej) => c.toBlob(async (b) => (b ? res(new Uint8Array(await b.arrayBuffer())) : rej(new Error('PNG 변환 실패'))), 'image/png'));
+
+/** 문서 보정 1장: 원본 해상도로 펴기 → 조명 평탄화 → PNG */
+async function scanOne(it, mode, notes) {
+  let bmp = await decodeImage(it.bytes, it.type);
+  let k = 1;
+  if (bmp.width * bmp.height > MAX_SCAN_PIXELS) {
+    k = Math.sqrt(MAX_SCAN_PIXELS / (bmp.width * bmp.height));
+    bmp.close();
+    bmp = await decodeImage(it.bytes, it.type, { resizeWidth: Math.round(it.w * k), resizeHeight: Math.round(it.h * k), resizeQuality: 'high' });
+    notes.push(`${it.name}: 메모리 보호를 위해 ${bmp.width}×${bmp.height}px로 줄여 보정했습니다`);
+  }
+  const sw = bmp.width, sh = bmp.height;
+  const c = document.createElement('canvas'); c.width = sw; c.height = sh;
+  const cx = c.getContext('2d'); cx.drawImage(bmp, 0, 0); bmp.close();
+  const src = cx.getImageData(0, 0, sw, sh).data;
+  c.width = c.height = 0;
+  const q = scaleQuad(it.quad, sw / it.w);
+  const sz = window.Scan.outSize(q);
+  const warped = window.Scan.warp(src, sw, sh, q, sz.w, sz.h);
+  await nextFrame();
+  const flat = window.Scan.flatten(warped, sz.w, sz.h, mode);
+  const oc = document.createElement('canvas'); oc.width = sz.w; oc.height = sz.h;
+  oc.getContext('2d').putImageData(new ImageData(flat, sz.w, sz.h), 0, 0);
+  const png = await canvasToPng(oc);
+  oc.width = oc.height = 0;
+  return png;
+}
+
+async function startOcrWith(name, bytes) {
+  ocrSrc = { name, bytes, pages: await C.pageCount(bytes, name) };
+  $('#ocrInfo').textContent = `${name} · 전체 ${ocrSrc.pages}쪽 · ${fmtSize(bytes.length)}`;
+  $('#ocrPages').innerHTML = '';
+  document.querySelector('.tabs button[data-tab=ocr]').click();
+  $('#ocrRun').click();
+}
+
+$('#photoRun').addEventListener('click', async () => {
+  if (!photoItems.length) return alert('먼저 사진을 추가하세요.');
+  const mode = document.querySelector('input[name=pmode]:checked').value;
+  const pageSel = $('#photoPage').value;
+  let name = ($('#photoName').value.trim() || $('#photoName').placeholder || '사진.pdf');
+  if (!/\.pdf$/i.test(name)) name += '.pdf';
+  const goOcr = $('#photoOcr').checked;
+  let made = null;
+  await run('PDF 만드는 중…', async () => {
+    const imgs = [], notes = [];
+    for (let k = 0; k < photoItems.length; k++) {
+      const it = photoItems[k];
+      progress(k, photoItems.length, `${k + 1} / ${photoItems.length} 사진 ${mode === 'none' ? '넣는 중' : '보정 중'}`);
+      await nextFrame();
+      if (mode === 'none') {
+        let bytes = it.bytes;
+        if (!window.ImgPdf.isJpeg(bytes) && !window.ImgPdf.isPng(bytes)) {
+          const bmp = await decodeImage(bytes, it.type);
+          const c = canvasFromBitmap(bmp, Math.max(bmp.width, bmp.height)); bmp.close();
+          bytes = await canvasToPng(c); c.width = c.height = 0;
+          notes.push(`${it.name}: JPG·PNG가 아니어서 픽셀 그대로 PNG로 바꿔 넣었습니다`);
+        }
+        // 원본 사진은 늘리지 않는다: '자동'이면 사진 비율 그대로
+        imgs.push({ name: it.name, bytes, pageMode: pageSel === 'auto' ? 'fit' : pageSel });
+      } else {
+        imgs.push({ name: it.name, bytes: await scanOne(it, mode, notes), pageMode: pageSel });
+      }
+    }
+    progress(photoItems.length, photoItems.length, 'PDF 저장 중');
+    const r = await window.ImgPdf.imagesToPdf(imgs, {});
+    notes.push(...r.notes);
+    made = { name, bytes: r.bytes };
+    if (!goOcr) {
+      const extra = notes.length ? `<p class="hint">※ ${notes.map(esc).join('<br>※ ')}</p>` : '';
+      showResult([made], `PDF 만들기 완료: ${r.pages}쪽 (${mode === 'none' ? '원본 그대로' : '문서 스캔 보정'})`, extra);
+      const b = document.createElement('button'); b.className = 'btn'; b.textContent = '이 PDF로 글자 인식';
+      b.onclick = () => startOcrWith(made.name, made.bytes);
+      $('#resultActions').appendChild(b);
+    }
+  });
+  if (goOcr && made) await startOcrWith(made.name, made.bytes);
+});
+
 /* ---------- 글자 인식(OCR) ---------- */
 let ocrSrc = null;
 let worker = null, workerLang = null;
@@ -256,7 +463,7 @@ function confClass(c) { return c >= 90 ? 'ok' : c >= 70 ? 'warn' : 'bad'; }
 
 function pageCard(no) {
   const d = document.createElement('details'); d.className = 'pg';
-  d.innerHTML = `<summary><span class="t">${no}쪽</span><span class="badge">대기</span></summary><div class="txt"></div>`;
+  d.innerHTML = `<summary><span class="t">${no}쪽</span><span class="badge">대기</span><small class="meta"></small></summary><div class="txt"></div>`;
   $('#ocrPages').appendChild(d);
   return d;
 }
@@ -277,35 +484,65 @@ function pageText(lines) {
   return { html, txt, low };
 }
 
-/** 인식용 잡음 제거: 회색조 3×3 중간값 필터(스캔의 점 잡음 제거). 결과 PDF 의 원본 이미지에는 쓰지 않는다. */
-function medianCanvas(src) {
+/** 인식용 전처리 이미지(캔버스) 만들기. kind: 'median'(잡음 제거) | 'adaptive'(조명 보정 이진화).
+ *  결과 PDF 의 원본 이미지에는 쓰지 않는다. 계산은 preprocess.js(시험에 쓴 것과 같은 코드). */
+function prepCanvas(src, kind) {
   const w = src.width, h = src.height;
-  const img = src.getContext('2d').getImageData(0, 0, w, h);
-  const d = img.data, g = new Uint8Array(w * h);
-  for (let i = 0, j = 0; j < g.length; i += 4, j++) g[j] = (d[i] * 299 + d[i + 1] * 587 + d[i + 2] * 114 + 500) / 1000;
+  const g = window.Preprocess.toGray(src.getContext('2d').getImageData(0, 0, w, h).data, w, h);
+  const r = kind === 'median' ? window.Preprocess.median3(g, w, h) : window.Preprocess.adaptive(g, w, h);
   const out = new Uint8ClampedArray(w * h * 4);
-  const v = new Uint8Array(9);
-  for (let y = 0; y < h; y++) {
-    const y0 = y > 0 ? y - 1 : 0, y2 = y < h - 1 ? y + 1 : h - 1;
-    for (let x = 0; x < w; x++) {
-      const x0 = x > 0 ? x - 1 : 0, x2 = x < w - 1 ? x + 1 : w - 1;
-      let k = 0;
-      for (const yy of [y0, y, y2]) { const r = yy * w; v[k++] = g[r + x0]; v[k++] = g[r + x]; v[k++] = g[r + x2]; }
-      v.sort();
-      const o = (y * w + x) * 4; out[o] = out[o + 1] = out[o + 2] = v[4]; out[o + 3] = 255;
-    }
-  }
+  for (let j = 0, o = 0; j < r.length; j++, o += 4) { out[o] = out[o + 1] = out[o + 2] = r[j]; out[o + 3] = 255; }
   const c = document.createElement('canvas'); c.width = w; c.height = h;
   c.getContext('2d').putImageData(new ImageData(out, w, h), 0, 0);
   return c;
 }
 
+/** 글줄 기울기 측정(도). 큰 그림은 축소본으로 잰다(메모리 절약). */
+function measureSkew(src) {
+  const k = Math.min(1, 2400 / Math.max(src.width, src.height));
+  const w = Math.max(1, Math.round(src.width * k)), h = Math.max(1, Math.round(src.height * k));
+  const c = document.createElement('canvas'); c.width = w; c.height = h;
+  const ctx = c.getContext('2d', { alpha: false, willReadFrequently: true });
+  ctx.imageSmoothingEnabled = true; ctx.imageSmoothingQuality = 'high';
+  ctx.drawImage(src, 0, 0, w, h);
+  const g = window.Preprocess.toGray(ctx.getImageData(0, 0, w, h).data, w, h);
+  c.width = c.height = 0;
+  return window.Preprocess.estimateSkew(g, w, h);
+}
+
+/**
+ * 인식용 캔버스를 deg 만큼 되돌려 바로 세운다(잘리는 곳 없이 캔버스를 넓힘, 빈 곳은 흰색).
+ * 넓힌 뒤 화소 수가 maxPixels 를 넘으면 그만큼만 줄인다.
+ * 반환 { canvas, unrot(X,Y) → 원래 캔버스 좌표 [x,y], k(배율) }
+ */
+function rotateCanvas(src, deg, maxPixels) {
+  const a = (deg * Math.PI) / 180, c = Math.cos(a), s = Math.sin(a);
+  const w = src.width, h = src.height;
+  let W = w * Math.abs(c) + h * Math.abs(s), H = w * Math.abs(s) + h * Math.abs(c);
+  const k = Math.min(1, Math.sqrt(maxPixels / (W * H)));
+  W = Math.ceil(W * k); H = Math.ceil(H * k);
+  const out = document.createElement('canvas'); out.width = W; out.height = H;
+  const ctx = out.getContext('2d', { alpha: false });
+  ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, W, H);
+  ctx.imageSmoothingEnabled = true; ctx.imageSmoothingQuality = 'high';
+  ctx.translate(W / 2, H / 2); ctx.rotate(-a); ctx.scale(k, k);
+  ctx.drawImage(src, -w / 2, -h / 2);
+  const unrot = (X, Y) => {
+    const dx = (X - W / 2) / k, dy = (Y - H / 2) / k;
+    return [c * dx - s * dy + w / 2, s * dx + c * dy + h / 2];
+  };
+  return { canvas: out, unrot, k };
+}
+const SKEW_MIN_DEG = 0.3, SKEW_MIN_GAIN = 1.2;
+
+
 $('#ocrRun').addEventListener('click', () => {
   if (!ocrSrc) return alert('먼저 PDF를 선택하세요.');
   const lang = $('#ocrLang').value;
-  const dpiOpt = $('#ocrDpi').value; // 'auto' 또는 숫자
+  const zoomOpt = $('#ocrScale').value; // 'auto'(원본 해상도) | '1.5' | '2' | '3'
   const skip = $('#ocrSkip').checked;
   const precise = $('#ocrPrecise').checked;
+  const deskew = $('#ocrDeskew').checked;
   let indices;
   try { indices = C.parseRanges($('#ocrRanges').value, ocrSrc.pages).flat(); } catch (e) { return alert(e.message); }
   indices = [...new Set(indices)].sort((a, b) => a - b);
@@ -357,14 +594,12 @@ $('#ocrRun').addEventListener('click', () => {
         }
       }
 
-      let dpi = parseInt(dpiOpt, 10), dpiNote = '';
-      if (dpiOpt === 'auto') {
-        const nd = await nativeDpi(page);
-        // 스캔 이미지 해상도 그대로(확대·축소 최소화). 너무 낮거나 높으면 200~600 범위로 맞춘다.
-        dpi = nd ? Math.min(600, Math.max(200, Math.round(nd))) : 300;
-        dpiNote = nd ? `원본 ${Math.round(nd)} DPI` : '이미지 없음 → 300 DPI';
-      }
-      let scale = dpi / 72;
+      // 기준 해상도 = 스캔 이미지의 원래 해상도(너무 낮거나 높으면 200~600 DPI 로). 확대를 고르면 그 배수.
+      const nd = await nativeDpi(page);
+      const dpi = nd ? Math.min(600, Math.max(200, Math.round(nd))) : 300;
+      const zoom = zoomOpt === 'auto' ? 1 : parseFloat(zoomOpt);
+      let dpiNote = (nd ? `원본 ${Math.round(nd)} DPI` : '이미지 없음 → 300 DPI') + (zoom !== 1 ? ` × ${zoom}배 확대` : '');
+      let scale = (dpi * zoom) / 72;
       let vp = page.getViewport({ scale });
       if (vp.width * vp.height > MAX_PIXELS) {
         scale *= Math.sqrt(MAX_PIXELS / (vp.width * vp.height));
@@ -378,41 +613,71 @@ $('#ocrRun').addEventListener('click', () => {
       $('#busySub').textContent = `${stage} · 페이지 그리는 중`;
       await page.render({ canvasContext: ctx, viewport: vp }).promise;
 
-      await w.setParameters({ user_defined_dpi: String(Math.round(scale * 72)), tessedit_pageseg_mode: '3' });
+      // 기울기 보정: 글줄이 비스듬하면 tesseract 가 한 줄을 두 덩어리로 갈라 읽어 순서·정확도가 나빠진다(시험으로 확인).
+      // 인식용 이미지만 바로 세우고, 찾은 글자 위치는 원래 쪽 좌표로 되돌려 글자층을 얹는다.
+      let base = canvas, ocrDpi = scale * 72, skewNote = '';
+      let toPdf = (x, y) => vp.convertToPdfPoint(x, y);
+      if (deskew) {
+        $('#busySub').textContent = `${stage} · 기울기 재는 중`;
+        await nextFrame();
+        const sk = measureSkew(canvas);
+        if (Math.abs(sk.deg) >= SKEW_MIN_DEG && sk.gain >= SKEW_MIN_GAIN) {
+          const r = rotateCanvas(canvas, sk.deg, MAX_PIXELS);
+          canvas.width = canvas.height = 0;
+          base = r.canvas; ocrDpi = scale * 72 * r.k;
+          toPdf = (x, y) => { const [ox, oy] = r.unrot(x, y); return vp.convertToPdfPoint(ox, oy); };
+          skewNote = ` · 기울기 ${sk.deg > 0 ? '+' : ''}${sk.deg}° 바로 세워 인식`;
+        }
+      }
+
+      await w.setParameters({ user_defined_dpi: String(Math.round(ocrDpi)), tessedit_pageseg_mode: '3' });
       // 1차: 그린 그대로 인식
       $('#busySub').textContent = `${stage} · 1차 인식`;
-      let res = await w.recognize(canvas, {}, { text: true, blocks: true });
+      let res = await w.recognize(base, {}, { text: true, blocks: true });
       let lines = L.linesFromBlocks(res.data.blocks);
       let pass = '원본';
+
       if (precise) {
-        // 2차: 잡음 제거 이미지로 다시 인식 → 품질 점수(신뢰도×글자 수 합)가 높은 쪽 채택
-        if (cancelled) throw Object.assign(new Error('취소됨'), { cancelled: true });
-        stage = `${i + 1}쪽 2차(잡음 제거)`;
-        $('#busySub').textContent = `${stage} 준비`;
-        await nextFrame();
-        const mc = medianCanvas(canvas);
-        const res2 = await w.recognize(mc, {}, { text: true, blocks: true });
-        mc.width = mc.height = 0;
-        const lines2 = L.linesFromBlocks(res2.data.blocks);
-        if (L.qualityScore(lines2) > L.qualityScore(lines)) { res = res2; lines = lines2; pass = '잡음 제거'; }
+        // 2차·3차: 잡음 제거, 조명 보정 이미지로 다시 인식 → 품질 점수(신뢰도×글자 수 합)가 가장 높은 결과 채택
+        let best = L.qualityScore(lines);
+        for (const [kind, label] of [['median', '잡음 제거'], ['adaptive', '조명 보정']]) {
+          if (cancelled) throw Object.assign(new Error('취소됨'), { cancelled: true });
+          stage = `${i + 1}쪽 ${kind === 'median' ? '2차' : '3차'}(${label})`;
+          $('#busySub').textContent = `${stage} 준비`;
+          await nextFrame();
+          const pc = prepCanvas(base, kind);
+          const r2 = await w.recognize(pc, {}, { text: true, blocks: true });
+          pc.width = pc.height = 0;
+          const l2 = L.linesFromBlocks(r2.data.blocks);
+          const sc = L.qualityScore(l2);
+          if (sc > best) { best = sc; res = r2; lines = l2; pass = label; }
+        }
       }
       // 띄어쓰기는 잡음 제거 전 줄 목록 기준으로 맞춘다(문장 텍스트와 줄 수가 같아야 하므로)
       L.applySpacing(lines, res.data.text);
+      // 같은 글줄인데 여러 덩어리로 갈라진 것을 다시 잇는다(안전장치)
+      lines = L.mergeFragments(lines);
       const dn = L.dropNoise(lines);
       lines = dn.lines;
       if (dn.removed.length) noiseDropped.push(`${i + 1}쪽 ${dn.removed.length}개(${dn.removed.join(' ')})`);
-      const n = await L.addTextLayer(doc.getPage(i), lines, (x, y) => vp.convertToPdfPoint(x, y), fonts);
+      // 글자 방향 = 쪽 이미지의 가로 방향. 낱말마다 자기 기준선 위치에서 시작한다
+      // (기울어진 줄을 회전 글자로 쓰는 것보다 여러 보기 프로그램에서 줄을 바르게 읽음 — 시험으로 확인).
+      const o0 = vp.convertToPdfPoint(0, 0), o1 = vp.convertToPdfPoint(1, 0);
+      const ol = Math.hypot(o1[0] - o0[0], o1[1] - o0[1]);
+      const n = await L.addTextLayer(doc.getPage(i), lines, toPdf, fonts, { dir: [(o1[0] - o0[0]) / ol, (o1[1] - o0[1]) / ol] });
       added += n;
 
       const t = pageText(lines);
       const conf = Math.round(res.data.confidence || 0);
       badge.textContent = n ? `신뢰도 ${conf}%` + (t.low ? ` · 확인 필요 ${t.low}곳` : '') : '글자 없음';
-      badge.title = `인식 해상도 ${Math.round(scale * 72)} DPI` + (dpiNote ? ` (${dpiNote})` : '') + ` · 채택: ${pass} 이미지`;
+      badge.title = `인식 해상도 ${Math.round(ocrDpi)} DPI` + (dpiNote ? ` (${dpiNote})` : '') + skewNote + ` · 채택: ${pass} 이미지`;
+      card.querySelector('.meta').textContent = badge.title; // 휴대폰에서는 title 이 안 보이므로 본문에도 표시
       if (n) badge.classList.add(confClass(conf));
       card.querySelector('.txt').innerHTML = t.html || '(인식된 글자 없음)';
-      results.push({ page: i + 1, conf, low: t.low, text: t.txt, dpi: Math.round(scale * 72) });
+      results.push({ page: i + 1, conf, low: t.low, text: t.txt, dpi: Math.round(ocrDpi) });
 
       canvas.width = canvas.height = 0;
+      base.width = base.height = 0;
       page.cleanup();
     }
     progress(indices.length, indices.length, '저장하는 중');

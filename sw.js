@@ -1,14 +1,18 @@
 /* 오프라인 캐시용 서비스 워커 (tools/gen_sw.py 가 생성 — 직접 고치지 말 것) */
-const VERSION = 'ddd3fd209876';
+const VERSION = 'd87a8ed8bae6';
 const CACHE = 'pdf-tool-' + VERSION;
 const ASSETS = [
 "./",
+".nojekyll",
 "app.css",
 "app.js",
+"imgpdf.js",
 "licenses.html",
 "manifest.webmanifest",
 "ocrlayer.js",
 "pdfcore.js",
+"preprocess.js",
+"scan.js",
 "icons/icon-192-maskable.png",
 "icons/icon-192.png",
 "icons/icon-512-maskable.png",

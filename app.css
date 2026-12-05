@@ -58,6 +58,9 @@ input:not([type=radio]):not([type=checkbox]), select { font-size: 1rem; padding:
 .pg summary .t { flex: 1; }
 .badge { font-size: .75rem; padding: 2px 8px; border-radius: 99px; color: #fff; background: var(--muted); white-space: nowrap; }
 .badge.ok { background: var(--ok); } .badge.warn { background: var(--warn); } .badge.bad { background: var(--bad); }
+.pg summary { flex-wrap: wrap; }
+.pg summary .meta { flex-basis: 100%; font-size: .78rem; line-height: 1.4; color: var(--muted); }
+.pg summary .meta:empty { display: none; }
 .pg .txt { padding: 0 12px 12px; white-space: pre-wrap; font-size: .9rem; line-height: 1.6; word-break: break-all; }
 mark { background: #ffd8a8; color: inherit; }
 .busy { position: fixed; inset: 0; background: rgba(15,25,40,.55); display: flex; align-items: center; justify-content: center; z-index: 20; }
@@ -66,3 +69,15 @@ mark { background: #ffd8a8; color: inherit; }
 .busy .sub { color: var(--muted); font-size: .85rem; min-height: 1.2em; }
 footer { text-align: center; color: var(--muted); font-size: .8rem; padding: 20px 14px calc(20px + env(safe-area-inset-bottom)); }
 [hidden] { display: none !important; }
+
+.list .thumbrow { display: flex; gap: 10px; align-items: center; }
+.list .thumbrow canvas { width: 64px; height: 64px; object-fit: contain; background: #e9edf3; border-radius: 6px; flex: none; }
+.list .ctrl .grow { flex: 1; }
+.quad { position: fixed; inset: 0; background: #111; z-index: 30; display: flex; flex-direction: column; }
+.quadbar { color: #fff; padding: 12px 14px; display: flex; gap: 10px; align-items: baseline; padding-top: max(12px, env(safe-area-inset-top)); }
+.quadbar .hint { color: #bbb; }
+.quadwrap { flex: 1; position: relative; display: flex; align-items: center; justify-content: center; overflow: hidden; touch-action: none; }
+#quadCv { touch-action: none; }
+#quadLoupe { position: absolute; top: 8px; left: 8px; border: 3px solid #fff; border-radius: 50%; display: none; pointer-events: none; }
+.quadbtns { padding: 10px 12px calc(10px + env(safe-area-inset-bottom)); justify-content: flex-end; background: #1b1b1b; }
+.tabs button { font-size: .95rem; }

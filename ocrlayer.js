@@ -128,6 +128,75 @@
     return { lines: kept, removed };
   }
 
+  /** 줄의 기준선 y(x) — 기준선 정보가 없으면 줄 상자 아랫변 */
+  function baseFn(line) {
+    const bl = line.baseline;
+    const lineBottom = line.bbox ? line.bbox.y1 : Math.max(...line.words.map((w) => w.bbox.y1));
+    if (!(bl && bl.has_baseline !== false && bl.x1 !== bl.x0)) return () => lineBottom;
+    const slope = (bl.y1 - bl.y0) / (bl.x1 - bl.x0);
+    return (x) => bl.y0 + slope * (x - bl.x0);
+  }
+
+  /** 줄의 글자 높이(px): 낱말마다 (그 낱말 가운데의 기준선 − 낱말 윗변) 중 가장 큰 값.
+   *  줄이 비스듬해도 줄 상자 높이처럼 부풀지 않는다. 수평인 줄에서는 (기준선 − 줄 윗변)과 같다. */
+  function textHeight(line) {
+    const by = baseFn(line);
+    let m = 1;
+    for (const w of line.words) m = Math.max(m, by((w.bbox.x0 + w.bbox.x1) / 2) - w.bbox.y0);
+    return m;
+  }
+
+  /**
+   * 같은 글줄인데 tesseract 가 여러 줄(덩어리)로 갈라 놓은 것을 다시 잇는다.
+   * 이을 조건(모두 만족): 오른쪽 덩어리가 왼쪽 덩어리 끝에서 시작하고(겹침 ≤ 글자 높이의 20%),
+   * 둘 사이 빈칸 ≤ 글자 높이, 기준선 높이 차 ≤ 글자 높이의 35%, 글자 높이 비 0.6~1.6.
+   * 빈칸이 글자 높이의 1배를 넘으면(단 나눔·표 칸 등) 잇지 않는다.
+   * 이은 자리의 띄어쓰기는 빈칸이 글자 높이의 20%를 넘을 때만 넣는다.
+   * 반환: 새 줄 목록(applySpacing 다음에 부른다)
+   */
+  function mergeFragments(lines) {
+    const L = lines.map((l) => ({ ...l, words: l.words.slice() }));
+    for (let changed = true; changed;) {
+      changed = false;
+      for (let i = 0; i < L.length && !changed; i++) {
+        const A = L[i];
+        const aR = Math.max(...A.words.map((w) => w.bbox.x1));
+        const hA = textHeight(A), byA = baseFn(A);
+        let best = -1, bestGap = Infinity;
+        for (let j = 0; j < L.length; j++) {
+          if (j === i) continue;
+          const B = L[j];
+          const bL = Math.min(...B.words.map((w) => w.bbox.x0));
+          const gap = bL - aR;
+          if (gap < -0.2 * hA || gap > hA) continue;
+          const hB = textHeight(B);
+          if (hB / hA < 0.6 || hB / hA > 1.6) continue;
+          if (Math.abs(baseFn(B)(bL) - byA(bL)) > 0.35 * Math.max(hA, hB)) continue;
+          if (gap < bestGap) { bestGap = gap; best = j; }
+        }
+        if (best < 0) continue;
+        const B = L[best];
+        const last = A.words[A.words.length - 1];
+        last.spaceAfter = bestGap > 0.2 * hA;
+        const ab = A.baseline, bb = B.baseline;
+        const okA = ab && ab.has_baseline !== false && ab.x1 !== ab.x0, okB = bb && bb.has_baseline !== false && bb.x1 !== bb.x0;
+        const merged = {
+          words: A.words.concat(B.words),
+          bbox: A.bbox && B.bbox ? {
+            x0: Math.min(A.bbox.x0, B.bbox.x0), y0: Math.min(A.bbox.y0, B.bbox.y0),
+            x1: Math.max(A.bbox.x1, B.bbox.x1), y1: Math.max(A.bbox.y1, B.bbox.y1),
+          } : A.bbox,
+          baseline: okA && okB ? { x0: ab.x0, y0: ab.y0, x1: bb.x1, y1: bb.y1, has_baseline: true } : (okA ? ab : bb),
+          merged: (A.merged || 0) + (B.merged || 0) + 1,
+        };
+        L[i] = merged;
+        L.splice(best, 1);
+        changed = true;
+      }
+    }
+    return L;
+  }
+
   /** 낱말 신뢰도 × 글자 수의 합. 여러 번 인식한 결과 중 더 나은 것을 고르는 기준. */
   function qualityScore(lines) {
     let s = 0;
@@ -151,16 +220,10 @@
     const dist = (a, b) => Math.hypot(b.x - a.x, b.y - a.y);
 
     for (const line of lines) {
-      const bl = line.baseline;
-      const useBl = bl && bl.has_baseline !== false && bl.x1 !== bl.x0;
-      const slope = useBl ? (bl.y1 - bl.y0) / (bl.x1 - bl.x0) : 0;
-      const lineBottom = line.bbox ? line.bbox.y1 : Math.max(...line.words.map((w) => w.bbox.y1));
-      const lineTop = line.bbox ? line.bbox.y0 : Math.min(...line.words.map((w) => w.bbox.y0));
-      const baseY = (x) => (useBl ? bl.y0 + slope * (x - bl.x0) : lineBottom);
+      const baseY = baseFn(line);
       // 한 줄의 모든 낱말에 같은 글자 크기를 쓴다(다른 프로그램이 같은 줄로 읽도록).
-      // 크기 = 기준선에서 줄 윗선까지 높이(px) → PDF 단위
-      const midX = line.bbox ? (line.bbox.x0 + line.bbox.x1) / 2 : line.words[0].bbox.x0;
-      const hpxLine = Math.max(1, baseY(midX) - lineTop);
+      // 크기 = 기준선에서 글자 윗선까지 높이(px) → PDF 단위
+      const hpxLine = textHeight(line);
       const ws = line.words;
       let lineSize = null;
       for (let i = 0; i < ws.length; i++) {
@@ -174,9 +237,14 @@
         const x1 = last ? w.bbox.x1 : Math.max(x0 + 0.5, ws[i + 1].bbox.x0);
         const by0 = baseY(x0), by1 = baseY(x1);
         const A = pt(x0, by0), B = pt(x1, by1);
-        const len = dist(A, B);
+        let len = dist(A, B);
         if (!(len > 0)) continue;
-        const ux = (B.x - A.x) / len, uy = (B.y - A.y) / len;
+        let ux = (B.x - A.x) / len, uy = (B.y - A.y) / len;
+        if (opts.dir) { // 글자 방향을 정해 준 경우(낱말마다 자기 기준선 위치에서 그 방향으로)
+          [ux, uy] = opts.dir;
+          len = (B.x - A.x) * ux + (B.y - A.y) * uy;
+          if (!(len > 0)) continue;
+        }
         if (lineSize === null) lineSize = Math.max(1, dist(pt(x0, by0), pt(x0, by0 - hpxLine)));
         const size = lineSize;
 
@@ -205,5 +273,5 @@
     return count;
   }
 
-  return { FontSet, linesFromBlocks, dropNoise, applySpacing, qualityScore, lineText, addTextLayer };
+  return { FontSet, linesFromBlocks, textHeight, mergeFragments, dropNoise, applySpacing, qualityScore, lineText, addTextLayer };
 });

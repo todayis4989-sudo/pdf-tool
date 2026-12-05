@@ -10,7 +10,14 @@ const $ = (s) => document.querySelector(s);
 const fmtSize = (n) => (n >= 1048576 ? (n / 1048576).toFixed(2) + ' MB' : (n / 1024).toFixed(1) + ' KB');
 const esc = (s) => s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 const readFile = async (f) => new Uint8Array(await f.arrayBuffer());
-const nextFrame = () => new Promise((r) => setTimeout(r, 0));
+// 다음 차례로 넘기기(화면이 그려질 틈을 줌). 화면에서 가려진 동안에는 브라우저가 타이머(setTimeout)를 늦추므로
+// 메시지 채널로 넘긴다(메시지 작업은 타이머 늦추기 대상이 아님) — 백그라운드 인식이 쪽마다 수십 초씩 늘어지지 않게
+const yieldCh = new MessageChannel(), yieldQ = [];
+yieldCh.port1.onmessage = () => { const r = yieldQ.shift(); if (r) r(); };
+const nextFrame = () => new Promise((r) => {
+  if (document.visibilityState === 'visible') setTimeout(r, 0);
+  else { yieldQ.push(r); yieldCh.port2.postMessage(0); }
+});
 
 /* ---------- 탭 ---------- */
 document.querySelectorAll('.tabs button').forEach((b) => b.addEventListener('click', () => {
@@ -31,6 +38,7 @@ function busy(on, msg = '', sub = '') {
 function progress(done, total, sub) {
   $('#busyBar').max = total; $('#busyBar').value = done;
   if (sub !== undefined) $('#busySub').textContent = sub;
+  if (typeof bgRun !== 'undefined' && bgRun.on) bgRunInfo($('#busyMsg').textContent);
 }
 // 취소: 작업별 정리(cancelFn)를 부르고, 그 작업이 끝나기를 기다리지 않고 바로 멈춘다.
 // (Tesseract.js 의 terminate() 는 일꾼만 끊고 진행 중인 recognize() 를 끝내 주지 않으므로 기다리면 영원히 멈춘다)
@@ -530,7 +538,52 @@ const LOW_CONF = 70, MAX_CROPS = 600;
 const MISS_CONF = 75, MISS_STOP = 6;
 let ocrState = null;
 
-/* ---------- 인식하는 동안 화면 켜 두기·이어하기 ---------- */
+/* ---------- 인식하는 동안 화면 켜 두기·백그라운드에서 계속하기·이어하기 ---------- */
+// 백그라운드에서 계속하기: 안드로이드 Chrome 은 화면에서 가려진 페이지를 1분 뒤 멈추는데(Chromium 원문
+// page_scheduler_impl.cc UpdateFrozenState — kStopInBackground), 그 대상은 IsBackgrounded() = 가려졌고 '소리를 내지 않는'
+// 페이지다. 소리를 낸다는 판단은 출력 음량이 -72.2 dBFS 이상인지로 한다(services/audio/output_stream.cc
+// kSilenceThresholdDBFS). 그래서 인식하는 동안 사람 귀와 폰 스피커로는 거의 들리지 않는 아주 낮은 소리(40Hz, 약 -58 dBFS)를
+// 되풀이해 틀어, 다른 앱으로 가거나 화면을 꺼도 멈추지 않게 한다. 완전한 무음은 '소리 없음'으로 판단되어 소용없다.
+// 재생은 사용자가 누른 단추 처리 안에서 시작해야 자동 재생 제한에 걸리지 않는다.
+const bgRun = { on: false, el: null, url: null, err: '' };
+function bgToneUrl() {
+  if (bgRun.url) return bgRun.url;
+  const rate = 8000, sec = 10, n = rate * sec, amp = 58; // 16비트 기준 58 = 약 -58 dBFS(사인파 실효값)
+  const buf = new ArrayBuffer(44 + n * 2), v = new DataView(buf);
+  const str = (o, t) => { for (let i = 0; i < t.length; i++) v.setUint8(o + i, t.charCodeAt(i)); };
+  str(0, 'RIFF'); v.setUint32(4, 36 + n * 2, true); str(8, 'WAVE'); str(12, 'fmt ');
+  v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, 1, true); v.setUint32(24, rate, true);
+  v.setUint32(28, rate * 2, true); v.setUint16(32, 2, true); v.setUint16(34, 16, true); str(36, 'data'); v.setUint32(40, n * 2, true);
+  for (let i = 0; i < n; i++) v.setInt16(44 + i * 2, Math.round(amp * Math.sin((2 * Math.PI * 40 * i) / rate)), true); // 10초 = 40Hz 400번 → 끊김 없이 되풀이
+  return (bgRun.url = URL.createObjectURL(new Blob([buf], { type: 'audio/wav' })));
+}
+function bgRunStart() {
+  if (bgRun.on) return;
+  bgRun.on = true; bgRun.err = '';
+  try {
+    const el = bgRun.el || (bgRun.el = new Audio());
+    el.loop = true; el.volume = 1; el.src = bgToneUrl();
+    el.onpause = () => { if (bgRun.on && !$('#busyNote').hidden) showBusyNote('알림창에서 재생을 멈추셔서, 다른 앱으로 가면 잠시 뒤 인식이 멈춥니다.'); };
+    const p = el.play();
+    if (p && p.catch) p.catch((e) => {
+      bgRun.err = (e && e.name) || '재생 거절';
+      if ('mediaSession' in navigator) { try { navigator.mediaSession.metadata = null; navigator.mediaSession.playbackState = 'none'; } catch { /* 무시 */ } }
+      if (!$('#busyNote').hidden) showBusyNote(noteExtra);
+    });
+    if ('mediaSession' in navigator) { navigator.mediaSession.playbackState = 'playing'; bgRunInfo('글자 인식 중'); }
+  } catch (e) { bgRun.err = (e && e.name) || '재생 실패'; }
+}
+function bgRunInfo(msg) {
+  if (!('mediaSession' in navigator) || !window.MediaMetadata) return;
+  try { navigator.mediaSession.metadata = new MediaMetadata({ title: 'PDF 도구 · ' + (msg || '글자 인식 중'), artist: '백그라운드에서 계속 인식 중' }); } catch { /* 알림 표시는 없어도 됨 */ }
+}
+function bgRunStop() {
+  if (!bgRun.on) return;
+  bgRun.on = false;
+  if (bgRun.el) { bgRun.el.onpause = null; bgRun.el.pause(); bgRun.el.removeAttribute('src'); bgRun.el.load(); }
+  if ('mediaSession' in navigator) { try { navigator.mediaSession.metadata = null; navigator.mediaSession.playbackState = 'none'; } catch { /* 무시 */ } }
+}
+const bgRunning = () => bgRun.on && bgRun.el && !bgRun.el.paused && !bgRun.err;
 // 화면 꺼짐 막기(Screen Wake Lock). 페이지가 가려지면 브라우저가 풀어 버리므로(W3C Screen Wake Lock 명세) 다시 보이면 다시 건다.
 const awake = { lock: null, want: false, pending: false };
 async function keepAwake(on) {
@@ -555,14 +608,16 @@ let ocrRunning = false, hiddenAt = 0, noteExtra = '';
 function showBusyNote(extra = '') {
   const n = $('#busyNote');
   noteExtra = extra;
-  n.textContent = (extra ? extra + ' ' : '') + '인식하는 동안 이 화면을 켜 두세요' + (awake.lock ? '(화면이 저절로 꺼지지 않게 해 두었습니다)' : '') +
-    '. 다른 앱으로 가면 잠시 뒤 멈추고, 돌아오면 이어서 합니다. 끝낸 쪽은 이 기기에 저장되어 앱이 닫혀도 다시 열어 이어서 할 수 있습니다.';
+  n.textContent = (extra ? extra + ' ' : '') + (bgRunning()
+    ? '다른 앱으로 가거나 화면을 꺼도 계속 인식합니다(알림창에 \'PDF 도구\' 재생 표시가 뜹니다 — 멈추지 않게 거의 들리지 않는 낮은 소리를 트는 것이니 그 재생을 멈추지 마세요).'
+    : '인식하는 동안 이 화면을 켜 두세요' + (awake.lock ? '(화면이 저절로 꺼지지 않게 해 두었습니다)' : '') + '. 다른 앱으로 가면 잠시 뒤 멈추고, 돌아오면 이어서 합니다.') +
+    ' 끝낸 쪽은 이 기기에 저장되어 앱이 닫혀도 다시 열어 이어서 할 수 있습니다.';
   n.hidden = false;
 }
 document.addEventListener('visibilitychange', () => {
   if (document.visibilityState === 'hidden') { hiddenAt = Date.now(); return; }
   if (awake.want) keepAwake(true);
-  if (ocrRunning && hiddenAt && Date.now() - hiddenAt > 30000) showBusyNote('화면을 벗어나 있던 동안에는 멈춰 있었을 수 있습니다. 지금 이어서 하는 중입니다.');
+  if (ocrRunning && hiddenAt && Date.now() - hiddenAt > 30000) showBusyNote(bgRunning() ? '' : '화면을 벗어나 있던 동안에는 멈춰 있었을 수 있습니다. 지금 이어서 하는 중입니다.');
   hiddenAt = 0;
 });
 
@@ -1060,6 +1115,7 @@ function startOcr(resume) {
   const step = async (p) => { const v = await p; if (cancelled) throw cancelError(); return v; };
 
   keepAwake(true);
+  bgRunStart(); // 단추 처리 안(사용자 동작)에서 바로 시작해야 재생이 허용된다
   ocrRunning = true;
   return run(resume ? '저장된 인식 이어서 하는 중…' : '글자 인식 준비 중…', async () => {
     showBusyNote();
@@ -1512,6 +1568,7 @@ function startOcr(resume) {
   }, true).then(() => {
     ocrRunning = false;
     keepAwake(false);
+    bgRunStop();
     if (!completed) refreshResumeBanner(); // 취소·오류로 멈췄으면 [이어서 하기]를 보여 준다
   });
 }

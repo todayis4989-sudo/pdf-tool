@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,minimum-scale=1">
 <title>통합카드</title>
 <link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+KR:wght@400;500;700&family=JetBrains+Mono:wght@500;700&display=swap">
@@ -10,7 +10,8 @@
 --f-body:"IBM Plex Sans KR","Apple SD Gothic Neo","Noto Sans KR",sans-serif;--f-mono:"JetBrains Mono",ui-monospace,monospace}
 @media (prefers-color-scheme: dark){:root:not([data-theme="light"]){--bg:#12151a;--surface:#1b2028;--fg:#e8ebf0;--muted:#9aa3b2;--line:#2c333e;--blue:#7aa8ff;--red:#ff8a7d;--ok:#6fcf97;--c2:#5fd0bd;--c3:#f0b45e;--c4:#c39af0;--c5:#6fcf97;color-scheme:dark}}
 :root[data-theme="dark"]{--bg:#12151a;--surface:#1b2028;--fg:#e8ebf0;--muted:#9aa3b2;--line:#2c333e;--blue:#7aa8ff;--red:#ff8a7d;--ok:#6fcf97;--c2:#5fd0bd;--c3:#f0b45e;--c4:#c39af0;--c5:#6fcf97;color-scheme:dark}
-html,body{background:var(--bg);margin:0}
+/* 카드 파일처럼 body 기본 여백(8px)을 그대로 둔다: 좌우 여백 8+16px, 타일 너비가 카드 목록 화면과 같아짐 */
+html,body{background:var(--bg)}
 body{color:var(--fg);font-family:var(--f-body);font-size:15px;line-height:1.6;word-break:keep-all;overflow-wrap:break-word}
 .wrap{max-width:680px;margin:0 auto;padding:16px 16px 40px}
 .top{display:flex;gap:12px;align-items:center;margin-bottom:6px}.top .tx{flex:1;min-width:0}
@@ -41,8 +42,9 @@ h2{font-size:13px;color:var(--muted);margin:26px 0 8px;font-weight:700}
 .row .tx{flex:1;min-width:0;font-size:14px}
 .row .tx small{display:block;color:var(--muted);font-size:12px}
 .st{font-weight:700;font-size:13px}.st.ok{color:var(--ok)}.st.no{color:var(--red)}
-.fl{display:grid;gap:6px;margin-top:8px}
-.fi{display:flex;align-items:center;gap:8px;background:var(--surface);border:1px solid var(--line);border-radius:10px;padding:8px 10px}
+/* 파일 이름 줄(nowrap)이 칸을 넓혀 화면이 옆으로 넘치지 않게: 칸 너비를 화면 폭에 묶음 */
+.fl{display:grid;grid-template-columns:minmax(0,1fr);gap:6px;margin-top:8px}
+.fi{min-width:0;display:flex;align-items:center;gap:8px;background:var(--surface);border:1px solid var(--line);border-radius:10px;padding:8px 10px}
 .fi .tx{flex:1;min-width:0}.fi .t{font-size:14px;font-weight:500}
 .fi .m{font-size:11.5px;color:var(--muted);font-family:var(--f-mono);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .fi .del{flex:none;border:0;background:none;color:var(--muted);font:inherit;font-size:12.5px;padding:6px;cursor:pointer}

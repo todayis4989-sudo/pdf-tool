@@ -731,16 +731,25 @@ $('#ocrRun').addEventListener('click', () => {
 
 /* ---------- 오프라인(서비스 워커) ---------- */
 if ('serviceWorker' in navigator) {
+  const hadController = !!navigator.serviceWorker.controller; // 이미 설치된 앱을 여는 경우
+  const showVersion = (v) => { if (v) $('#appVersion').textContent = ` · 버전 ${v.slice(0, 7)}`; };
   navigator.serviceWorker.addEventListener('message', (e) => {
-    if (e.data && e.data.type === 'progress') $('#offline').textContent = `오프라인 준비 ${e.data.done}/${e.data.total}`;
-    if (e.data && e.data.type === 'ready') { $('#offline').textContent = '오프라인 사용 가능'; $('#offline').classList.add('ready'); }
+    const d = e.data || {};
+    if (d.type === 'progress') $('#offline').textContent = d.update ? `새 버전 받는 중 ${d.done}/${d.total}` : `오프라인 준비 ${d.done}/${d.total}`;
+    if (d.type === 'ready') { $('#offline').textContent = '오프라인 사용 가능'; $('#offline').classList.add('ready'); showVersion(d.version); }
   });
+  // 새 버전이 설치·적용되면(지금 화면은 예전 버전) 다시 열기 버튼을 띄운다
+  navigator.serviceWorker.addEventListener('controllerchange', () => {
+    if (hadController) $('#updateBar').hidden = false;
+  });
+  $('#updateBar button').addEventListener('click', () => location.reload());
   navigator.serviceWorker.register('sw.js').then(async (reg) => {
     await navigator.serviceWorker.ready;
     const ch = new MessageChannel();
     ch.port1.onmessage = (e) => {
       if (e.data.ready) { $('#offline').textContent = '오프라인 사용 가능'; $('#offline').classList.add('ready'); }
       else $('#offline').textContent = '오프라인 준비 중…';
+      showVersion(e.data.version);
     };
     (reg.active || navigator.serviceWorker.controller)?.postMessage({ type: 'status' }, [ch.port2]);
   }).catch(() => { $('#offline').textContent = '온라인 전용'; });

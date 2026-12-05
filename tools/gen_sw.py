@@ -13,9 +13,13 @@ for d, ds, fs in os.walk(root):
 h = hashlib.sha256()
 for f in files:
     h.update(f.encode()); h.update(open(os.path.join(root, f), 'rb').read())
+h.update(open(os.path.join(root, 'tools', 'sw.template.js'), 'rb').read())  # 서비스 워커 자체가 바뀌어도 새 버전
 version = h.hexdigest()[:12]
-assets = ['./'] + [f for f in files if f != 'index.html'] + ['index.html']
+def fhash(rel):
+    return hashlib.sha256(open(os.path.join(root, rel), 'rb').read()).hexdigest()[:16]
+# [주소, 내용 해시] — 서비스 워커가 바뀐 파일만 새로 받는 데 쓴다
+assets = [['./', fhash('index.html')]] + [[f, fhash(f)] for f in files if f != 'index.html'] + [['index.html', fhash('index.html')]]
 tpl = open(os.path.join(root, 'tools', 'sw.template.js'), encoding='utf-8').read()
-out = tpl.replace('__VERSION__', version).replace('__ASSETS__', json.dumps(assets, ensure_ascii=False, indent=0))
+out = tpl.replace('__VERSION__', version).replace('__ASSETS__', json.dumps(assets, ensure_ascii=False, separators=(',', ':')).replace('],[', '],\n['))
 open(os.path.join(root, 'sw.js'), 'w', encoding='utf-8').write(out)
 print('version', version, 'files', len(assets))

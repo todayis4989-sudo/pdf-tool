@@ -19,7 +19,23 @@
 
   /* ── 2) 음성 자리 바꾸기 ── */
   var ready = false; // 카드 스크립트가 처음 열릴 때 부르는 cancel()은 무시(읽는 중 다시 열려도 끊기지 않게)
-  document.addEventListener('DOMContentLoaded', function () { setTimeout(function () { ready = true; sync(); saveStat(); }, 0); });
+  document.addEventListener('DOMContentLoaded', function () { setTimeout(function () { ready = true; sync(); saveStat(); gotoCard(); }, 0); });
+  // 첫 화면의 통합 검색 결과·지금 듣는 카드에서 누른 카드를 이 파일에서 바로 펼친다.
+  // 카드 스크립트의 「뒤로/앞으로」 처리(popstate → 목록 열기)를 그대로 쓴다.
+  function gotoCard() {
+    var g = null;
+    try { g = JSON.parse(localStorage.getItem('cardapp:goto') || 'null'); } catch (e) {}
+    if (!g || !g.id) return;
+    var name = decodeURIComponent(location.pathname.replace(/^\/cards\//, ''));
+    if (g.name !== name || !(Date.now() - g.t < 60000)) return;
+    try { localStorage.removeItem('cardapp:goto'); } catch (e) {}
+    var i = -1, u = 0;
+    try { i = ID.indexOf(g.id); } catch (e) {}
+    if (i < 0) return;
+    try { u = PN[i] || 0; } catch (e) {}
+    var st = { v: { u: u, id: g.id, open: true }, fs: false };
+    try { history.pushState(st, ''); dispatchEvent(new PopStateEvent('popstate', { state: st })); } catch (e) {}
+  }
   // 첫 화면 타일에 보일 외움 수와 '이어서 보기'용 마지막 파일을 남긴다
   function saveStat() {
     try {
@@ -60,8 +76,10 @@
     cancel: function () {
       var had = synth.speaking; pend = {}; synth.speaking = false;
       if (!ready) return;
+      // 이 화면이 읽고 있던 것만 멈춘다(첫 화면의 전체 랜덤 등 다른 화면의 읽기는 카드 파일을 열거나 목록을 바꿔도 이어진다)
+      if (!had && !Q) return;
       B.stop();
-      if (had || Q) clearUI();
+      clearUI();
     },
     pause: function () {}, resume: function () {},
     addEventListener: function () {}, removeEventListener: function () {}
@@ -177,7 +195,9 @@
     Q = { page: location.pathname, run: Date.now() };
     setOn(true); mark(c); show(c); note('준비 중…');
     var tts = document.querySelector('.tts'); if (tts) tts.classList.remove('peek');
-    B.play(JSON.stringify({ run: Q.run, title: document.title, page: location.pathname, rate: rt ? +rt.value || 1 : 1, cards: list }));
+    var rate = rt ? +rt.value || 1 : 1;
+    try { localStorage.setItem('cardapp:rate', String(rate)); } catch (e) {} // 첫 화면 전체 랜덤도 같은 속도로
+    B.play(JSON.stringify({ run: Q.run, title: document.title, page: location.pathname, rate: rate, cards: list }));
   }
 
   addEventListener('click', function (e) {
@@ -199,7 +219,9 @@
 
   // 속도를 바꾸면 읽는 중인 문장부터 바로 반영
   document.addEventListener('change', function (e) {
-    if (e.target && e.target.id === 'rt' && Q) B.setRate(+e.target.value || 1);
+    if (!e.target || e.target.id !== 'rt') return;
+    try { localStorage.setItem('cardapp:rate', String(+e.target.value || 1)); } catch (x) {}
+    if (Q) B.setRate(+e.target.value || 1);
   }, true);
 
   function label(o) {

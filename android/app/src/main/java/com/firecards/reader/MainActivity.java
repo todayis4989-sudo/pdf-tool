@@ -161,6 +161,11 @@ public class MainActivity extends Activity implements ReaderService.Listener {
                 String mime = (h[0] & 0xff) == 0x89 ? "image/png" : (h[0] == 'R' ? "image/webp" : "image/jpeg");
                 return resp(mime, new java.io.FileInputStream(b));
             }
+            if (path.startsWith("/raw/")) {
+                InputStream in = store.openRaw(path.substring("/raw/".length()));
+                if (in == null) return notFound();
+                return resp("text/html", in);
+            }
             if (path.startsWith("/cards/")) {
                 String name = path.substring("/cards/".length());
                 InputStream in = store.openWithInjection(name, bridgeJs);
@@ -508,6 +513,46 @@ public class MainActivity extends Activity implements ReaderService.Listener {
             prefs.edit().putInt("textZoom", v).apply();
             runOnUiThread(() -> {
                 if (web != null) web.getSettings().setTextZoom(v);
+            });
+        }
+
+        // ── 첫 화면의 통합 검색·랜덤 듣기·Claude 질문 ──
+        @JavascriptInterface
+        public boolean hasIndex(String name, String sig) {
+            return store.hasIndex(name, sig);
+        }
+
+        @JavascriptInterface
+        public String loadIndex(String name, String sig) {
+            return store.loadIndex(name, sig);
+        }
+
+        @JavascriptInterface
+        public boolean saveIndex(String name, String sig, String json) {
+            return store.saveIndex(name, sig, json);
+        }
+
+        @JavascriptInterface
+        public boolean copyText(String text) {
+            try {
+                android.content.ClipboardManager cm = (android.content.ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
+                cm.setPrimaryClip(android.content.ClipData.newPlainText("질문", text));
+                return true;
+            } catch (RuntimeException e) {
+                return false;
+            }
+        }
+
+        /** 인터넷 주소(https)만 바깥 앱으로 연다(Claude 앱 또는 브라우저). */
+        @JavascriptInterface
+        public void openUrl(String url) {
+            if (url == null || !url.startsWith("https://")) return;
+            runOnUiThread(() -> {
+                try {
+                    startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(url)));
+                } catch (ActivityNotFoundException e) {
+                    toast("열 수 있는 앱이 없습니다.");
+                }
             });
         }
 

@@ -175,7 +175,71 @@ final class CardStore {
 
     boolean delete(String name) {
         File f = file(name);
-        return f != null && f.delete();
+        if (f == null) return false;
+        File ix = indexFile(name);
+        if (ix != null) {
+            //noinspection ResultOfMethodCallIgnored
+            ix.delete();
+        }
+        return f.delete();
+    }
+
+    /** 카드 파일 원본(연결 스크립트를 넣지 않은 것). 첫 화면이 검색·랜덤 듣기용 목록을 만들 때 읽는다. */
+    InputStream openRaw(String name) throws IOException {
+        File f = file(name);
+        return f == null ? null : new BufferedInputStream(new FileInputStream(f), 65536);
+    }
+
+    // ── 첫 화면의 통합 검색·랜덤 듣기용 목록(카드 파일마다 한 번 만들어 저장) ──
+    private File indexFile(String name) {
+        if (name == null || name.isEmpty() || name.contains("/") || name.contains("\\") || name.startsWith(".")) return null;
+        File d = new File(ctx.getFilesDir(), "index");
+        //noinspection ResultOfMethodCallIgnored
+        d.mkdirs();
+        return new File(d, name + ".json");
+    }
+
+    /** 첫 줄에 파일 표시(크기:시각)를 적고 그 아래에 목록을 저장한다. */
+    boolean saveIndex(String name, String sig, String json) {
+        File out = indexFile(name);
+        if (out == null || file(name) == null || sig == null || json == null) return false;
+        File tmp = new File(out.getPath() + ".tmp");
+        try (OutputStream o = new FileOutputStream(tmp)) {
+            o.write((sig + "\n").getBytes(StandardCharsets.UTF_8));
+            o.write(json.getBytes(StandardCharsets.UTF_8));
+        } catch (IOException e) {
+            //noinspection ResultOfMethodCallIgnored
+            tmp.delete();
+            return false;
+        }
+        return tmp.renameTo(out);
+    }
+
+    /** 저장한 목록. 카드 파일이 바뀌었으면(표시가 다르면) 빈 글자. */
+    String loadIndex(String name, String sig) {
+        File f = indexFile(name);
+        if (f == null || !f.isFile() || sig == null) return "";
+        try (InputStream in = new FileInputStream(f)) {
+            String s = new String(MainActivity.readAll(in), StandardCharsets.UTF_8);
+            int nl = s.indexOf('\n');
+            if (nl < 0 || !s.substring(0, nl).equals(sig)) return "";
+            return s.substring(nl + 1);
+        } catch (IOException e) {
+            return "";
+        }
+    }
+
+    boolean hasIndex(String name, String sig) {
+        File f = indexFile(name);
+        if (f == null || !f.isFile() || sig == null) return false;
+        byte[] want = (sig + "\n").getBytes(StandardCharsets.UTF_8), got = new byte[want.length];
+        try (InputStream in = new FileInputStream(f)) {
+            int n = 0, r;
+            while (n < got.length && (r = in.read(got, n, got.length - n)) > 0) n += r;
+            return n == got.length && Arrays.equals(want, got);
+        } catch (IOException e) {
+            return false;
+        }
     }
 
     /** 카드 파일을 열면서 &lt;head&gt; 바로 뒤에 bridge.js 를 끼워 넣는다(원본 파일은 그대로 둔다). */

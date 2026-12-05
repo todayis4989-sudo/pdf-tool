@@ -25,7 +25,41 @@ sup{font-size:.55em;position:relative;top:-.9em;vertical-align:baseline;line-hei
 .btn{font:inherit;font-size:13px;border:1px solid var(--line);background:var(--surface);color:var(--fg);border-radius:8px;padding:7px 10px;cursor:pointer}
 .btn.big{min-height:48px;font-size:14px;font-weight:700;border-radius:12px}
 .btn.pri{background:var(--blue);color:var(--surface);border-color:var(--blue)}
-.hcont{display:block;width:100%;text-align:left;min-height:44px;border-radius:12px;margin:14px 0 8px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:14px}
+.hcont{display:block;width:100%;text-align:left;min-height:44px;border-radius:12px;margin:0 0 8px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:14px}
+/* 검색 칸과 Claude 질문 칸을 반씩(카드 목록 화면과 같은 모양): 평소 한 줄, 질문 칸을 누르면 커짐 */
+.srow{display:flex;gap:8px;align-items:flex-start;width:100%;margin:14px 0 10px}
+.srow>input{flex:1 1 0;min-width:0;width:auto;margin:0;box-sizing:border-box;height:46px;font:inherit;font-size:15px;border:1px solid var(--line);background:var(--surface);color:var(--fg);border-radius:12px;padding:11px 14px}
+.srow>input:focus-visible{outline:2px solid var(--blue);outline-offset:2px}
+.srow .ask{flex:1 1 0;min-width:0;display:flex;flex-direction:column;border:1px solid var(--line);border-radius:12px;background:var(--surface)}
+.srow .ask textarea{display:block;width:100%;box-sizing:border-box;font:inherit;font-size:15px;border:0;background:transparent;color:var(--fg);resize:none;overflow:hidden;white-space:nowrap;line-height:1.4;height:44px;padding:11px 12px}
+.srow .ask textarea:focus-visible{outline:none}
+.srow .ago{display:none}
+.srow.open>input{display:none}
+.srow.open .ask{flex-basis:100%;border-color:var(--blue)}
+.srow.open .ask textarea{white-space:pre-wrap;overflow:auto;height:112px}
+.srow.open .ago{display:block;align-self:flex-end;margin:0 6px 6px 0}
+.btn.pl{color:var(--blue);font-weight:700}
+.hb{display:grid;grid-template-columns:minmax(0,1fr);gap:8px;margin:0 0 8px}
+.ixs{font-size:12px;color:var(--muted);font-family:var(--f-mono);margin:-4px 2px 8px}
+/* 지금 듣는 카드(첫 화면의 전체 랜덤) */
+.np{background:var(--surface);border:1px solid var(--line);border-left:4px solid var(--blue);border-radius:12px;padding:10px 12px;margin:0 0 8px}
+.np .nh{display:flex;justify-content:space-between;gap:8px;font-size:11.5px;color:var(--muted);font-family:var(--f-mono)}
+.np .nh span:first-child{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.np .nh span:last-child{flex:none;white-space:nowrap}
+.np .nq{font-weight:700;font-size:14.5px;line-height:1.45;margin:3px 0 2px}
+.np .na{font-size:13px;color:var(--muted);line-height:1.55;max-height:9.4em;overflow:hidden}
+.np .nb{display:flex;gap:6px;flex-wrap:wrap;margin-top:8px}
+/* 검색 결과(카드 목록 화면의 검색과 같은 모양) */
+.hrn{font-size:12px;color:var(--muted);font-family:var(--f-mono);margin:2px 0 8px}
+.hcs{display:flex;gap:6px;flex-wrap:wrap;margin:0 0 10px}
+.hc{font:inherit;font-size:12px;border:1px solid var(--line);background:var(--surface);color:var(--fg);border-radius:999px;padding:4px 10px;cursor:pointer}
+.hc[aria-pressed="true"]{background:var(--fg);color:var(--bg);border-color:var(--fg)}
+.hi{display:block;width:100%;text-align:left;font:inherit;color:var(--fg);background:var(--surface);border:1px solid var(--line);border-left:4px solid var(--blue);border-radius:8px;padding:9px 12px;margin:0 0 6px;cursor:pointer}
+.hi.p2{border-left-color:var(--red)}.hi.p3{border-left-color:var(--muted)}
+.hi .hu{display:block;font-size:11.5px;color:var(--muted);font-family:var(--f-mono)}
+.hi .hqq{display:block;font-weight:500;margin:1px 0}
+.hi .hs{font-size:12.5px;color:var(--muted);overflow:hidden;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;word-break:break-all}
+.hi mark{background:color-mix(in srgb,var(--blue) 24%,transparent);color:inherit;border-radius:3px;padding:0 1px}
+.hmore{display:block;width:100%;margin:4px 0 0;min-height:42px}
 .hst{font-size:12px;color:var(--muted);font-family:var(--f-mono);margin:12px 0 8px}
 .ug{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
 .ut{--w:var(--blue);display:flex;flex-direction:column;gap:3px;text-align:left;font:inherit;color:var(--fg);background:color-mix(in srgb,var(--w) 7%,var(--surface));border:1px solid color-mix(in srgb,var(--w) 24%,var(--line));border-radius:14px;padding:11px 12px 10px;min-height:104px;cursor:pointer}
@@ -61,6 +95,20 @@ h2{font-size:13px;color:var(--muted);margin:26px 0 8px;font-weight:700}
     <div class="mk" id="mk" hidden><img id="mkimg" alt="꼬북이물대포 소방기술사 수련장" width="118" height="106"><span>made by <b>꼬북이물대포<sup>TM</sup></b></span></div>
   </div>
 
+  <div class="srow" id="srow">
+    <input type="search" id="hq" placeholder="카드 검색 (전체 파일)" aria-label="카드 검색 (전체 파일)" enterkeyhint="search" autocomplete="off">
+    <div class="ask"><textarea id="aq" rows="1" placeholder="Claude에게 질문" aria-label="Claude에게 질문" enterkeyhint="send"></textarea><button class="btn pl ago" id="ago" type="button">보내기</button></div>
+  </div>
+  <p class="ixs" id="ixs" hidden></p>
+  <div class="hb"><button class="btn big pri" id="hrand" type="button">▶ 전체 랜덤 듣기</button></div>
+  <div class="np" id="np" hidden>
+    <div class="nh"><span id="nf"></span><span id="npos"></span></div>
+    <div class="nq" id="nq"></div>
+    <div class="na" id="na" hidden></div>
+    <div class="nb"><button class="btn" id="nopen" type="button">카드 열기</button><button class="btn" id="ntog" type="button">일시정지</button><button class="btn" id="nstop" type="button">■ 멈춤</button></div>
+  </div>
+  <div id="hr" hidden></div>
+  <div id="hm">
   <button class="btn hcont" id="cont" type="button" hidden></button>
   <p class="hst" id="hst"></p>
   <div class="ug" id="ug"></div>
@@ -82,6 +130,7 @@ h2{font-size:13px;color:var(--muted);margin:26px 0 8px;font-weight:700}
   <button class="btn" id="imp" type="button" style="width:100%;min-height:44px;border-radius:12px">＋ 카드 파일 가져오기</button>
   <p class="help">새로 만든 카드는 같은 이름으로 다시 가져오면 파일만 바뀌고 외움 기록은 남습니다.</p>
   <div class="fl" id="fl"></div>
+  </div>
 
   <p class="mk-foot">— made by <b>꼬북이물대포<sup>TM</sup></b> —</p>
   <p class="ver" id="ver"></p>
@@ -131,7 +180,7 @@ function render(){
 }
 $('ug').addEventListener('click',e=>{const t=e.target.closest('.ut[data-n]');if(t)open(t.dataset.n)});
 $('fl').addEventListener('click',e=>{const d=e.target.closest('.del');if(!d)return;
-  if(confirm('「'+d.dataset.t+'」 파일을 앱에서 지울까요?\n(외움 기록은 남습니다)')){A.deleteCard(d.dataset.n);render();msg('지웠습니다.')}});
+  if(confirm('「'+d.dataset.t+'」 파일을 앱에서 지울까요?\n(외움 기록은 남습니다)')){A.deleteCard(d.dataset.n);delete IX[d.dataset.n];render();msg('지웠습니다.')}});
 $('imp').onclick=()=>A.importCards();
 $('vset').onclick=()=>A.openVoiceSettings();
 $('bset').onclick=()=>A.askBattery();
@@ -141,10 +190,11 @@ $('bk').onclick=()=>{const o={};for(let i=0;i<localStorage.length;i++){const k=l
   A.saveBackup(JSON.stringify({app:'cards',saved:new Date().toISOString(),data:o}))};
 $('rs').onclick=()=>A.loadBackup();
 window.home={
-  refresh(){render();battery();th=ls('fc_theme')||'auto';applyTh()},
+  refresh(){render();battery();th=ls('fc_theme')||'auto';applyTh();sync()},
   busy(t){msg(t)},
   msg(t){msg(t)},
-  imported(r){render();if(!r)return;const ok=r.ok||[],bad=r.bad||[];
+  imported(r){render();if(!r)return;if((r.ok||[]).length)setTimeout(()=>ensureAll(),300); // 새 파일의 검색·랜덤 목록을 미리 만든다
+const ok=r.ok||[],bad=r.bad||[];
     msg((ok.length?ok.length+'개 가져옴':'')+(ok.length&&bad.length?', ':'')+(bad.length?bad.length+'개는 카드 HTML이 아니라 건너뜀':''))},
   restore(text){let j;try{j=JSON.parse(text)}catch(e){msg('백업 파일을 읽지 못했습니다.');return}
     const d=j&&j.data;if(!d||typeof d!=='object'){msg('통합카드 백업 파일이 아닙니다.');return}
@@ -155,6 +205,176 @@ window.home={
     else if(r==='nokorean'){s.textContent='없음';s.className='st no';h.textContent='「음성 설정」에서 한국어 음성 데이터를 설치하세요.'}
     else{s.textContent='없음';s.className='st no';h.textContent='음성 엔진이 없습니다. Google 음성 인식 및 합성 앱을 설치하세요.'}}
 };
+// ───────── 통합 검색 · Claude 질문 · 전체 랜덤 듣기 ─────────
+// 카드 파일마다 한 번, 원본에서 카드 목록(문제·답·읽기 문장)을 꺼내 앱에 저장해 두고 쓴다(파일이 바뀌면 다시 만든다).
+const IV=1,HOME='/home.html',SEP='\u0001';
+const sigOf=c=>c.size+':'+c.time;
+let IX={},ixRun=null;
+const ENT={amp:'&',lt:'<',gt:'>',quot:'"',nbsp:' ',apos:"'"};
+// 수식(분수·위첨자)은 글자로 풀어 쓴다: 1/2 g t^2. 나머지는 태그를 지운 글
+let DP=null;
+function ftxt(n){if(n.nodeType===3)return n.nodeValue;if(n.nodeType!==1)return '';const kids=()=>[...n.childNodes].map(ftxt).join(''),c=n.classList,tg=n.tagName;
+  if(c.contains('fr')){const g=x=>{const e=[...n.children].find(k=>k.classList.contains(x));return e?ftxt(e).replace(/\s+/g,' ').trim():''},w=t=>/^[\w.]+$/.test(t)?t:'('+t+')';return ' '+w(g('nu'))+'/'+w(g('de'))+' '}
+  if(tg==='SUP'){const t=kids().trim();return '^'+(/^[\w.]+$/.test(t)?t:'('+t+')')}
+  if(tg==='BR')return ' ';const t=kids();return /^(DIV|P|LI|TR|TD|TH|FIGCAPTION|H\d)$/.test(tg)?' '+t+' ':t}
+function plainT(h){h=String(h==null?'':h);if(!/class="fr"|<sup/.test(h))return plainT0(h);
+  DP=DP||new DOMParser();return ftxt(DP.parseFromString('<body>'+h,'text/html').body).replace(/\s+/g,' ').trim()}
+const plainT0=h=>String(h==null?'':h).replace(/<(br|\/div|\/p|\/li|\/tr|\/td|\/th|\/figcaption)\b[^>]*>/gi,' ').replace(/<[^>]*>/g,'')
+  .replace(/&(#x[0-9a-f]+|#\d+|[a-z]+);/gi,(m,e)=>e[0]==='#'?String.fromCodePoint(/x/i.test(e[1])?parseInt(e.slice(2),16):+e.slice(1)):(ENT[e.toLowerCase()]!=null?ENT[e.toLowerCase()]:m))
+  .replace(/\s+/g,' ').trim();
+// 카드 스크립트 안의 const X=[…] 를 대괄호 짝을 맞춰 꺼낸다(따옴표 안 글자는 건너뜀)
+function arrayAt(t,s){let d=0,q=false,e=false,i;for(i=s;i<t.length;i++){const c=t.charCodeAt(i);
+  if(q){if(e)e=false;else if(c===92)e=true;else if(c===34)q=false;continue}
+  if(c===34)q=true;else if(c===91)d++;else if(c===93){if(--d===0)break}}
+  try{const v=JSON.parse(t.slice(s,i+1));return Array.isArray(v)?v:null}catch(x){return null}}
+function arrOf(t,key,ok){for(let k=t.indexOf(key);k>=0;k=t.indexOf(key,k+1)){const v=arrayAt(t,k+key.length-1);if(v&&(!ok||ok(v)))return v}return null}
+// 단답 카드: [단원, 단원명, 중요도, 문제, 답, 쪽, 종류, 번호] / 공식 카드: [제목, 문제, 답, 쪽, 단원, 단원명, 중요도]
+function parseCards(t){
+  const D=arrOf(t,'const D=[',v=>v.length&&v.every(Array.isArray));if(!D)return null;
+  const PN=arrOf(t,'const PN=[',v=>v.length===D.length)||[];
+  const SAY=arrOf(t,'const SAY=[',v=>v.length===D.length);
+  const dan=typeof D[0][2]==='number';
+  let idf=/const ID=D\.map\(d=>d\[0\]\)/.test(t)?'a':/const ID=D\.map\(d=>d\[0\]\+'\|'\+d\[3\]\.replace\(/.test(t)?'b':(dan?'b':'a');
+  const m=(re)=>{const x=re.exec(t);return x?x[1]:''};
+  let gs=null;try{gs=JSON.parse(m(/const GS=(\[\[[\d,\s\[\]]+\]\])/)||'null')}catch(e){}
+  let ps=null;try{ps=JSON.parse(m(/let PS=(\[[\d,\s]*\])/)||'null')}catch(e){}
+  const pg=x=>x===''||x==null?'':(/^\d/.test(String(x))?'p.'+x:String(x));
+  const cards=D.map((d,i)=>{const pri=[1,2,3].includes(dan?d[2]:d[6])?(dan?d[2]:d[6]):1;
+    const id=idf==='b'?d[0]+'|'+String(d[3]).replace(/<[^>]*>/g,''):d[0];
+    return dan?[id,PN[i]||0,d[0]+' '+d[1],pri,plainT(d[3]),plainT(d[4]),pg(d[5]),plainT(d[3]),SAY?SAY[i]:null]
+              :[id,PN[i]||0,d[4]+' '+d[5],pri,plainT(d[1]),plainT(d[2]),pg(d[3]),plainT(d[0]),SAY?SAY[i]:null]});
+  return {v:IV,pid:m(/const PID="([^"]+)"/),dk:m(/localStorage\.setItem\('([^']+)',JSON\.stringify\(\[\.\.\.done\]\)\)/),
+    rk:m(/\bRK=['"]([^'"]+)['"]/),ps:Array.isArray(ps)?ps:[1,2,3],gs:Array.isArray(gs)?gs:null,say:!!SAY,cards}}
+function prep(o,c){o.sig=sigOf(c);o.name=c.name;o.title=c.title;
+  o.S=o.cards.map(x=>(' '+x[2]+' '+x[4]+' '+x[5]+' ').toLowerCase());o.T=o.S.map(x=>x.replace(/\s+/g,''));return o}
+const tick=()=>new Promise(r=>setTimeout(r,0));
+async function loadOne(c){const sg=sigOf(c);if(IX[c.name]&&IX[c.name].sig===sg)return IX[c.name];
+  let o=null;const s=A.loadIndex(c.name,sg);if(s){try{o=JSON.parse(s)}catch(e){o=null}}
+  if(!o||o.v!==IV){o=null;await tick();
+    try{const t=await (await fetch('/raw/'+encodeURIComponent(c.name),{cache:'no-store'})).text();o=parseCards(t)}catch(e){o=null}
+    if(o)A.saveIndex(c.name,sg,JSON.stringify(o));}
+  IX[c.name]=o?prep(o,c):{sig:sg,bad:true,name:c.name,title:c.title,cards:[],S:[],T:[]};await tick();return IX[c.name]}
+function ixNote(t){const e=$('ixs');e.textContent=t||'';e.hidden=!t}
+// 모든 파일의 목록을 준비한다(없는 것만 만든다). 진행 상황은 검색 칸 아래에 보인다.
+function ensureAll(){if(ixRun)return ixRun;
+  ixRun=(async()=>{const L=files.slice();let k=0;
+    for(const c of L){k++;if(IX[c.name]&&IX[c.name].sig===sigOf(c))continue;
+      if(!A.hasIndex(c.name,sigOf(c)))ixNote('검색·랜덤 듣기 준비 중 '+k+'/'+L.length+' · '+c.title+' (파일마다 처음 한 번만)');
+      await loadOne(c)}
+    const bad=L.filter(c=>IX[c.name]&&IX[c.name].bad);ixNote(bad.length?'카드 목록을 읽지 못한 파일: '+bad.map(c=>c.title).join(', '):'')})();
+  ixRun.finally(()=>{ixRun=null});return ixRun}
+const ready=()=>files.every(c=>IX[c.name]&&IX[c.name].sig===sigOf(c));
+
+// ── 검색: 낱말을 모두 품은 카드(띄어쓰기는 무시해도 맞음). 파일 순서 → 카드 순서 ──
+let ws=[],hits=[],shown=0,ff='';
+const hasW=(o,k,w)=>o.S[k].includes(w)||o.T[k].includes(w.replace(/\s+/g,''));
+function find(q){const W=q.trim().toLowerCase().split(/\s+/).filter(Boolean),R=[];if(!W.length)return R;
+  files.forEach(c=>{const o=IX[c.name];if(!o||o.bad)return;for(let k=0;k<o.cards.length;k++)if(W.every(w=>hasW(o,k,w)))R.push([c.name,k])});return R}
+function snip(t){const lt=t.toLowerCase();let at=-1,w='';for(const x of ws){const k=lt.indexOf(x);if(k>=0&&(at<0||k<at)){at=k;w=x}}
+  if(at<0)return esc(t.slice(0,70))+(t.length>70?'…':'');const s=Math.max(0,at-20),e=Math.min(t.length,at+w.length+50);
+  return (s>0?'…':'')+esc(t.slice(s,at))+'<mark>'+esc(t.slice(at,at+w.length))+'</mark>'+esc(t.slice(at+w.length,e))+(e<t.length?'…':'')}
+function showMain(on){$('hm').hidden=!on;$('hr').hidden=on}
+async function hsearch(){const q=$('hq').value;try{history.replaceState({q:q},'')}catch(e){}
+  if(!q.trim()){showMain(true);$('hr').innerHTML='';hits=[];return}
+  if(!ready()){showMain(false);$('hr').innerHTML='<p class="hrn">검색 준비 중…</p>';await ensureAll();if($('hq').value!==q)return}
+  ws=q.trim().toLowerCase().split(/\s+/).filter(Boolean);const all=find(q);
+  const by=new Map();all.forEach(h=>by.set(h[0],(by.get(h[0])||0)+1));if(ff&&!by.has(ff))ff='';
+  hits=ff?all.filter(h=>h[0]===ff):all;shown=0;showMain(false);
+  $('hr').innerHTML='<p class="hrn">검색 결과 '+num(all.length)+'장'+(all.length?' · '+by.size+'개 파일 · 누르면 그 카드로':'')+'</p>'
+    +(by.size>1?'<div class="hcs">'+[...by].map(([n,k])=>`<button class="hc" type="button" data-f="${esc(n)}" aria-pressed="${ff===n}">${esc(IX[n].title)} ${num(k)}</button>`).join('')+'</div>':'')
+    +'<div id="hl"></div><button class="btn hmore" id="hmore" type="button" hidden></button>';
+  more()}
+function more(){const L=$('hl');if(!L)return;const n=Math.min(hits.length,shown+40);let h='';
+  for(let j=shown;j<n;j++){const [nm,k]=hits[j],o=IX[nm],x=o.cards[k];
+    h+=`<button class="hi${x[3]===2?' p2':x[3]===3?' p3':''}" type="button" data-f="${esc(nm)}" data-k="${k}"><span class="hu">${esc(o.title)} · ${esc(x[2])}${x[6]?' · '+esc(x[6]):''}</span><span class="hqq">${esc(x[4])}</span><span class="hs">${snip(x[5])}</span></button>`}
+  L.insertAdjacentHTML('beforeend',h);shown=n;const b=$('hmore');b.hidden=shown>=hits.length;b.textContent='더 보기 ('+num(hits.length-shown)+'장 남음)'}
+$('hr').addEventListener('click',e=>{const c=e.target.closest('.hc');if(c){ff=ff===c.dataset.f?'':c.dataset.f;hsearch();return}
+  if(e.target.closest('#hmore')){more();return}
+  const i=e.target.closest('.hi');if(i){const o=IX[i.dataset.f];goto(o.name,o.cards[+i.dataset.k][0])}});
+let ht=0;$('hq').addEventListener('input',()=>{clearTimeout(ht);ht=setTimeout(hsearch,150)});
+$('hq').addEventListener('keydown',e=>{if(e.key==='Enter'){clearTimeout(ht);hsearch();$('hq').blur()}});
+$('hq').addEventListener('focus',()=>{if(files.length&&!ready())ensureAll()});
+// 카드 파일을 열고 그 카드를 펼친다(카드 화면의 연결 스크립트가 받아서 연다)
+function goto(name,id){try{history.replaceState({q:$('hq').value,y:scrollY},'');localStorage.setItem('cardapp:goto',JSON.stringify({name,id,t:Date.now()}))}catch(e){}open(name)}
+
+// ── Claude 질문: 카드 목록 화면과 같은 방식(프로젝트 새 대화 + 질문 복사). 관련 카드를 쪽 찾기용으로 함께 보낸다 ──
+const SR=$('srow'),AQ=$('aq');
+AQ.addEventListener('focus',()=>SR.classList.add('open'));
+AQ.addEventListener('blur',()=>setTimeout(()=>{if(!AQ.value.trim()&&document.activeElement!==AQ)SR.classList.remove('open')},150));
+AQ.addEventListener('keydown',e=>{if(e.key==='Enter'&&!e.shiftKey&&!e.isComposing){e.preventDefault();sendQ()}});
+$('ago').onclick=()=>sendQ();
+async function sendQ(){const q=AQ.value.trim();if(!q){AQ.focus();return}
+  if(!ready()){msg('관련 카드를 찾는 중…');await ensureAll()}
+  // 낱말마다 들어 있는 카드가 적을수록 무겁게 센다(「구하는」「식은」처럼 흔한 말은 가볍게). 문제에 들어 있으면 두 배
+  const W=[...new Set(q.toLowerCase().split(/\s+/).map(w=>w.replace(/[?？.,!]+$/,'')).filter(w=>w.length>1))],sc=[],F=[];
+  files.forEach(c=>{const o=IX[c.name];if(o&&!o.bad)F.push(o)});
+  const N=F.reduce((n,o)=>n+o.cards.length,0)||1,wt=W.map(w=>{let df=0;F.forEach(o=>{for(let k=0;k<o.cards.length;k++)if(hasW(o,k,w))df++});return df?Math.log(N/df):0});
+  F.forEach(o=>{for(let k=0;k<o.cards.length;k++){let s=0;const qq=o.cards[k][4].toLowerCase().replace(/\s+/g,'');
+    W.forEach((w,i)=>{if(wt[i]>0&&hasW(o,k,w))s+=wt[i]*(qq.includes(w)?2:1)});if(s)sc.push([s,o.name,k])}});
+  sc.sort((a,b)=>b[0]-a[0]);const top=sc.slice(0,8),cnt=new Map();top.forEach(x=>{const p=IX[x[1]].pid;if(p)cnt.set(x[1],(cnt.get(x[1])||0)+x[0])});
+  let pf=[...cnt].sort((a,b)=>b[1]-a[1]).map(x=>x[0])[0];
+  if(!pf){const last=ls('cardapp:last');pf=(IX[last]&&IX[last].pid)?last:(files.map(c=>c.name).find(n=>IX[n]&&IX[n].pid)||'')}
+  const L=['[통합카드 앱에서 보낸 질문]','질문: '+q,''];
+  if(top.length)L.push('앱 카드에서 찾은 관련 카드(쪽 찾기용, 원본 확인 필요):',...top.map(x=>{const o=IX[x[1]],c=o.cards[x[2]];return '- '+o.title+' 「'+c[4].slice(0,60)+'」'+(c[6]?' '+c[6]:'')}),'');
+  else L.push('(앱 카드에서 관련 카드를 찾지 못함. 이 프로젝트의 인덱스로 찾아 주세요.)','');
+  L.push('이 프로젝트에서 교재 원본 쪽을 확인해서 답해 주세요.');
+  const p=L.join('\n'),ok=A.copyText(p),pid=pf?IX[pf].pid:'';
+  A.openUrl('https://claude.ai/new?q='+encodeURIComponent(p)+(pid?'&project='+pid:''));
+  msg((pid?'「'+IX[pf].title+'」 카드의 Claude 프로젝트에서':'Claude')+' 새 대화를 열었습니다'+(ok?'. 입력칸이 비어 있으면 길게 눌러 붙여넣기 하세요(질문을 복사해 둠)':'')+'.')}
+
+// ── 전체 랜덤 듣기: 모든 파일에서 외움 체크한 카드는 빼고, 파일마다 고른 중요도(파랑·빨강·보통)만 섞어서 읽는다 ──
+// 문장 나누기·쉬는 시간은 카드 화면의 연속 듣기와 같은 규칙(연결 스크립트와 같은 코드)
+function segs(text,ev,out){const P=String(text).split(/(?<=[.?‖]) +/).filter(x=>x.trim());let first=true;
+  P.forEach((x,j)=>{const lg=/‖$/.test(x),y=x.replace(/‖$/,'').trim(),more=j<P.length-1;
+    if(!y){out.push(['',lg?1000:0,first?ev:'']);first=false;return}
+    const parts=y.split(/(?<=[가-힣0-9]및) +/);
+    parts.forEach((p,k)=>{const last=k===parts.length-1;out.push([p,last?(more?(lg?1000:500):0):300,first?ev:'']);first=false})});
+  if(first)out.push(['',0,ev])}
+const addPause=(out,ms)=>{if(out.length)out[out.length-1][1]+=ms};
+function unitsOf(o,x){const G=(o.gs&&o.gs[0])||[2000,1500,3000],s0=x[8]||[x[4],x[5]],PR=Array.isArray(s0[0])?s0:[s0],u=[];
+  PR.forEach((y,j)=>{segs(y[0],'q'+j,u);addPause(u,G[0]);segs(y[1],'a'+j,u);addPause(u,j<PR.length-1?G[1]:G[2])});return {u,np:PR.length}}
+const jget=(k,d)=>{try{const v=JSON.parse(ls(k)||'null');return v==null?d:v}catch(e){return d}};
+let RUN=0,PAUSED=false;
+$('hrand').onclick=async()=>{if(!files.length){msg('먼저 카드 파일을 가져오세요.');return}
+  const b=$('hrand');b.disabled=true;b.textContent='준비 중…';
+  try{await ensureAll();const pool=[];
+    files.forEach(c=>{const o=IX[c.name];if(!o||o.bad)return;const dn=new Set(o.dk?jget(o.dk,[]):[]);
+      let PS=o.rk?jget(o.rk,null):null;if(!Array.isArray(PS))PS=o.ps||[1,2,3];
+      o.cards.forEach((x,k)=>{if(!dn.has(x[0])&&PS.includes(x[3]))pool.push([c.name,k])})});
+    if(!pool.length){msg('읽을 카드가 없습니다(모두 외움이거나 중요도 선택 확인).');return}
+    for(let i=pool.length-1;i>0;i--){const j=Math.floor(Math.random()*(i+1));[pool[i],pool[j]]=[pool[j],pool[i]]}
+    const N=pool.length,cards=pool.map(([nm,k],j)=>{const o=IX[nm],x=o.cards[k],r=unitsOf(o,x),t=x[7].length>80?x[7].slice(0,79)+'…':x[7];
+      return {id:nm+SEP+x[0],pos:(j+1)+' / '+N,name:t,np:r.np,u:r.u}});
+    RUN=Date.now();PAUSED=false;nowShow({id:cards[0].id,pos:cards[0].pos,e:'',np:cards[0].np});
+    A.play(JSON.stringify({run:RUN,title:'통합카드 · 전체 랜덤',page:HOME,rate:+ls('cardapp:rate')||1,cards}));
+  }finally{b.disabled=false;b.textContent='▶ 전체 랜덤 듣기'}};
+// 지금 듣는 카드 표시
+let NOW=null;
+function cardOf(id){const i=String(id).indexOf(SEP);if(i<0)return null;const nm=id.slice(0,i),cid=id.slice(i+1);
+  let o=IX[nm];if(!o){const c=files.find(f=>f.name===nm);if(c){const s=A.loadIndex(c.name,sigOf(c));if(s){try{o=prep(JSON.parse(s),c);IX[nm]=o}catch(e){}}}}
+  if(!o||o.bad)return {nm,cid,o:null,x:null};const k=o.cards.findIndex(x=>x[0]===cid);return {nm,cid,o,x:k<0?null:o.cards[k]}}
+function nowShow(s){const r=cardOf(s.id);if(!r)return;NOW=r;$('np').hidden=false;
+  $('nf').textContent=(r.o?r.o.title:r.nm)+(r.x?' · '+r.x[2]:'');
+  const ans=s.e&&s.e.charAt(0)==='a',j=+String(s.e||'').slice(1)||0;
+  $('npos').textContent=s.pos+(s.e?(ans?' 답':' 질문')+(s.np>1?' '+(j+1):''):'')+(PAUSED?' · 일시정지':'');
+  $('nq').textContent=r.x?r.x[4]:'';const a=$('na');if(ans&&r.x){a.textContent=r.x[5];a.hidden=false}else a.hidden=true;
+  $('ntog').textContent=PAUSED?'다시 듣기':'일시정지'}
+function nowHide(t){$('np').hidden=true;NOW=null;RUN=0;PAUSED=false;if(t)msg(t)}
+$('nopen').onclick=()=>{if(NOW)goto(NOW.nm,NOW.cid)};
+$('ntog').onclick=()=>A.toggle();
+$('nstop').onclick=()=>{A.stop();nowHide()};
+function sync(){let s;try{s=JSON.parse(A.state())}catch(e){return}
+  if(s.active&&s.page===HOME){RUN=s.run;PAUSED=!!s.paused;nowShow(s)}else if(!$('np').hidden)nowHide()}
+window.__cardApp={
+  ev(o){if(o.t==='warn'||o.t==='err'){if(o.msg)msg(o.msg);if(o.t==='err'&&(!o.page||o.page===HOME))nowHide();return}
+    if(o.page!==HOME)return;
+    if(o.t==='phase'){if(RUN&&o.run!==RUN)return;RUN=o.run;nowShow(o);return}
+    if(RUN&&o.run!==RUN)return;
+    if(o.t==='end')nowHide('끝까지 읽었습니다.');else if(o.t==='stop')nowHide();
+    else if(o.t==='pause'||o.t==='resume'){PAUSED=o.t==='pause';sync()}},
+  u(){},
+  sync(){sync()}
+};
 // 글자 배율(5% 단위). 이 화면에도 바로 적용되어 크기를 눈으로 맞출 수 있다
 let ZI={zoom:100,base:100,font:100};try{ZI=JSON.parse(A.textZoom())}catch(e){}
 function zoomShow(){$('zv').textContent=ZI.zoom+'%';
@@ -163,7 +383,10 @@ function zoomSet(v){ZI.zoom=Math.max(70,Math.min(160,v));A.setTextZoom(ZI.zoom);
 $('zm').onclick=()=>zoomSet(ZI.zoom-5);$('zp').onclick=()=>zoomSet(ZI.zoom+5);$('z100').onclick=()=>zoomSet(100);
 zoomShow();
 $('ver').textContent='통합카드 '+(A.version()||'');
-render();battery();A.checkVoice();
+render();battery();A.checkVoice();sync();
+// 돌아왔을 때 검색어·위치를 되살리고, 목록이 없는 파일은 잠시 뒤 미리 만들어 둔다
+{const st=history.state;if(st&&st.q){$('hq').value=st.q;hsearch().then(()=>{if(st.y)scrollTo(0,st.y)})}}
+setTimeout(()=>{if(files.some(c=>!A.hasIndex(c.name,sigOf(c))))ensureAll()},1200);
 })();
 </script>
 </body></html>

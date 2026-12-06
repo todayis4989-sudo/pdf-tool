@@ -52,7 +52,7 @@ import java.util.regex.Pattern;
 public class MainActivity extends Activity implements SpeakService.Listener {
     static final String HOST = "appassets.androidplatform.net";
     static final String BASE = "https://" + HOST;
-    private static final int REQ_IMPORT = 201, REQ_PHOTO = 202;
+    private static final int REQ_IMPORT = 201, REQ_PHOTO = 202, REQ_EXPORT = 203;
     private static final Pattern HEAD = Pattern.compile("<head(\\s[^>]*)?>", Pattern.CASE_INSENSITIVE);
 
     private FrameLayout root;
@@ -295,6 +295,20 @@ public class MainActivity extends Activity implements SpeakService.Listener {
             });
         }
 
+        /** 가져온 교재를 파일로 내보내기(갤럭시탭 등 다른 기기로 옮길 때) */
+        @JavascriptInterface
+        public void exportBook() {
+            runOnUiThread(() -> {
+                Intent i = new Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
+                        .setType("application/octet-stream").putExtra(Intent.EXTRA_TITLE, "fpe-book.fpe");
+                try {
+                    startActivityForResult(i, REQ_EXPORT);
+                } catch (ActivityNotFoundException e) {
+                    toast("파일 저장 창을 열 수 없습니다.");
+                }
+            });
+        }
+
         /** 첫 화면 동그라미 사진 고르기 */
         /** 글자 배율(%) */
         @JavascriptInterface
@@ -409,6 +423,20 @@ public class MainActivity extends Activity implements SpeakService.Listener {
                 //noinspection ResultOfMethodCallIgnored
                 tmp.delete();
                 js("window.app&&app.photo(" + ok + ")");
+            });
+            return;
+        }
+        if (req == REQ_EXPORT) {
+            if (res != RESULT_OK || data == null || data.getData() == null) return;
+            final Uri eu = data.getData();
+            js("window.app&&app.busy('내보내는 중…')");
+            io.execute(() -> {
+                int n = -1;
+                try (OutputStream out = getContentResolver().openOutputStream(eu, "wt")) {
+                    if (out != null) n = book.export(out);
+                } catch (IOException | RuntimeException ignored) {
+                }
+                js("window.app&&app.exported&&app.exported(" + (n > 0) + "," + Math.max(n, 0) + ")");
             });
             return;
         }

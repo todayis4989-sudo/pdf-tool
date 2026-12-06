@@ -92,6 +92,35 @@ final class BookStore {
         return count;
     }
 
+    /** 가져온 교재를 다시 묶음 파일(FPE1)로 써 낸다(다른 기기로 옮길 때). 써 낸 항목 수, 실패하면 -1. */
+    synchronized int export(OutputStream raw) {
+        Properties m = load();
+        if (m.isEmpty()) return -1;
+        int count = 0;
+        try (OutputStream out = new java.io.BufferedOutputStream(raw, 65536)) {
+            out.write((MAGIC + "\n").getBytes(StandardCharsets.US_ASCII));
+            byte[] buf = new byte[65536];
+            java.util.List<String> keys = new java.util.ArrayList<>(m.stringPropertyNames());
+            java.util.Collections.sort(keys);
+            for (String path : keys) {
+                String v = m.getProperty(path);
+                int t = v.indexOf('\t');
+                File f = new File(dir, t < 0 ? v : v.substring(0, t));
+                if (!f.isFile()) continue;
+                String type = t < 0 ? "" : v.substring(t + 1);
+                out.write((path + "\t" + type + "\t" + f.length() + "\n").getBytes(StandardCharsets.UTF_8));
+                try (InputStream in = new FileInputStream(f)) {
+                    for (int r; (r = in.read(buf)) > 0; ) out.write(buf, 0, r);
+                }
+                count++;
+            }
+            out.flush();
+        } catch (IOException | RuntimeException e) {
+            return -1;
+        }
+        return count;
+    }
+
     synchronized boolean delete() {
         deleteTree(dir);
         map = null;

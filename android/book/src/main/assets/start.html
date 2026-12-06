@@ -57,6 +57,8 @@ details{margin-top:18px}summary{color:#f5a623;font-weight:700;padding:6px 0}
     </ol>
     <button class="btn" id="cp" type="button">내보내기 글 복사</button>
     <button class="btn pri" id="imp" type="button">교재 파일 가져오기</button>
+    <button class="btn" id="exp" type="button">교재 파일 내보내기</button>
+    <p class="note">다른 기기(갤럭시탭 등)로 옮길 때 : 「교재 파일 내보내기」로 저장한 fpe-book.fpe를 그 기기로 보내고, 그 기기 앱에서 「교재 파일 가져오기」로 고릅니다. 외움 기록은 기기마다 따로입니다.</p>
     <p class="note">교재가 고쳐지면 3~4번을 다시 하면 새 내용으로 바뀝니다. 암기 표시는 그대로 남습니다.</p>
     <h2>듣기</h2>
     <p class="note">교재의 「설명 듣기」「이 장 이어 듣기」는 휴대폰의 한국어 음성으로 읽습니다. 화면을 꺼도 이어서 읽고, 알림에서 멈출 수 있습니다.</p>
@@ -164,10 +166,11 @@ $('aq').addEventListener('input',()=>{const a=$('aq');a.style.height='auto';a.st
 // ── 관리 ──
 $('cp').onclick=()=>{msg(A.copyExport()?'복사했습니다. 크롬 북마크 URL 칸에 붙여 넣으세요.':'복사하지 못했습니다.')};
 $('imp').onclick=()=>A.importBook();
+$('exp').onclick=()=>{if(!info.has){msg('아직 가져온 교재가 없습니다.');return}if(A.exportBook)A.exportBook();else msg('이 앱 판에는 내보내기가 없습니다.')};
 $('vs').onclick=()=>A.voiceSettings();
 // 사이트 카드 화면(목록·연습·뒷면)의 뼈대만 복사: 태그·id·class·단추 글. 긴 글(교재 내용)은 글자 수로만 남긴다
 $('del').onclick=()=>{if(confirm('가져온 교재를 지울까요?\n(암기 표시 기록은 남습니다)')){A.deleteBook();IX=null;building=null;$('hr').innerHTML='';render();msg('지웠습니다.')}};
-window.app={busy:t=>msg(t),done(ok,n){IX=null;building=null;render();msg(ok?'가져왔습니다('+n+'개 파일).':'교재 파일이 아니거나 읽지 못했습니다. 「교재저장」으로 받은 fpe-book.fpe 파일을 고르세요.')}};
+window.app={busy:t=>msg(t),exported(ok,n){msg(ok?'내보냈습니다('+n+'개 파일). 저장한 fpe-book.fpe를 다른 기기로 보내 「교재 파일 가져오기」로 고르세요.':'내보내지 못했습니다.')},done(ok,n){IX=null;building=null;render();msg(ok?'가져왔습니다('+n+'개 파일).':'교재 파일이 아니거나 읽지 못했습니다. 「교재저장」으로 받은 fpe-book.fpe 파일을 고르세요.')}};
 // ── 꼬북이물대포 사진 ──
 function photo(){const u='/me.img?t='+Date.now(),i=new Image();i.onload=()=>{$('me').style.backgroundImage='url("'+u+'")';$('me').textContent=''};i.src=u}
 $('me').onclick=()=>A.pickPhoto&&A.pickPhoto();

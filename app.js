@@ -566,6 +566,37 @@ async function getWorker(lang, onLog) {
   return w;
 }
 
+/*
+ * 인식기(Tesseract 웹어셈블리)가 'RuntimeError: Aborted(-1)' 처럼 죽으면 그 일꾼은 더 쓸 수 없다(사용자 폰: 66쪽 중 34쪽에서).
+ * 쪽이 쌓이며 웹어셈블리 메모리가 늘어난 탓으로 본다(추론). 그래서 ① 죽으면 새 일꾼을 만들어 같은 언어·설정으로
+ * 그 인식만 한 번 다시 하고, ② RECYCLE_PAGES 쪽마다 일꾼을 새로 만들어 메모리를 비운다. 결과는 같은 모델·설정이라 같다.
+ */
+const RECYCLE_PAGES = window.__recyclePages || 8;
+const isWasmAbort = (e) => /Aborted|RuntimeError|out of memory|memory access out of bounds/i.test(String(e && (e.message || e)));
+function safeWorkerFor(lang, onLog) {
+  const st = { langs: lang.split('+'), params: {} };
+  const fresh = async () => {
+    if (worker) { const old = worker; worker = null; workerLang = null; old.terminate().catch(() => {}); }
+    const w = await getWorker(st.langs.join('+'), onLog);
+    if (Object.keys(st.params).length) await w.setParameters(st.params);
+    return w;
+  };
+  const call = async (fn) => {
+    const cur = worker || await fresh();
+    try { return await fn(cur); } catch (e) {
+      if (!isWasmAbort(e)) throw e;
+      killedWorkers++;
+      return fn(await fresh());
+    }
+  };
+  return {
+    recognize: (img, o, out) => call((w) => w.recognize(img, o, out)),
+    setParameters: (p) => { Object.assign(st.params, p); return call((w) => w.setParameters(p)); },
+    reinitialize: (langs, oem) => { st.langs = langs.slice(); return call((w) => w.reinitialize(langs, oem)); },
+    recycle: fresh,
+  };
+}
+
 $('#ocrFile').addEventListener('change', async (ev) => {
   const f = ev.target.files[0]; ev.target.value = '';
   if (!f) return;
@@ -1256,14 +1287,16 @@ function startOcr(resume) {
       try { await OcrStore.putPage(rec); } catch (e) { storeOk = false; storeErr = e && e.message ? e.message : String(e); }
     };
     let stage = '', restored = 0;
-    let w = null;
+    let w = null, pagesOnWorker = 0;
     const needWorker = async () => {
       if (w) return w;
       $('#busySub').textContent = '인식 모델 불러오는 중 (처음 한 번은 오래 걸립니다)';
-      w = await step(getWorker(lang, (m) => {
+      const log = (m) => {
         if (m.status === 'recognizing text') $('#busySub').textContent = `${stage} · 인식 ${Math.round(m.progress * 100)}%`;
         else if (m.status && m.progress !== undefined && !stage) $('#busySub').textContent = `${m.status} ${Math.round(m.progress * 100)}%`;
-      }));
+      };
+      await step(getWorker(lang, log));
+      w = safeWorkerFor(lang, log);
       return w;
     };
 
@@ -1292,6 +1325,7 @@ function startOcr(resume) {
         continue;
       }
       await needWorker();
+      if (++pagesOnWorker > RECYCLE_PAGES) { $('#busySub').textContent = `${stage} · 인식기 메모리 비우는 중`; await step(w.recycle()); pagesOnWorker = 1; }
       const page = await step(pdf.getPage(i + 1));
 
       if (skip) {

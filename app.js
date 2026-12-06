@@ -351,6 +351,38 @@ function editQuad(it) {
   });
 }
 
+/*
+ * 글자 인식에 넘길 PNG 를 직접 만든다(fflate, 화소 그대로 무손실 RGB).
+ * 캔버스를 그대로 넘기면 Tesseract.js 가 canvas.toBlob() 으로 PNG 를 만드는데, 크롬은 메인 스레드의 PNG 를 '한가한 틈'
+ * (idle task)에만 만들고, 그 틈이 오지 않으면 모바일에서 4초를 기다린 뒤에야 바로 만들기로 넘어간다
+ * (Chromium canvas_async_blob_creator.cc: use_idle_encoding, kIdleTaskStartTimeoutDelayMs 4000·끝내기 9000).
+ * 화면이 꺼진 동안에는 인식 한 번(쪽 전체·다시 읽기 수십 번)마다 이 대기가 붙어 한 쪽에 수십 분이 걸릴 수 있었다.
+ */
+const CRC_T = (() => { const t = new Uint32Array(256); for (let n = 0; n < 256; n++) { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1; t[n] = c >>> 0; } return t; })();
+function pngChunk(type, data) {
+  const out = new Uint8Array(12 + data.length), dv = new DataView(out.buffer);
+  dv.setUint32(0, data.length);
+  for (let i = 0; i < 4; i++) out[4 + i] = type.charCodeAt(i);
+  out.set(data, 8);
+  let c = 0xffffffff;
+  for (let i = 4; i < 8 + data.length; i++) c = CRC_T[(c ^ out[i]) & 255] ^ (c >>> 8);
+  dv.setUint32(8 + data.length, (c ^ 0xffffffff) >>> 0);
+  return out;
+}
+function ocrBlob(c) {
+  const w = c.width, h = c.height, cx = c.getContext('2d'), idat = [];
+  const z = new window.fflate.Zlib({ level: 1 }, (d) => idat.push(pngChunk('IDAT', d)));
+  const band = Math.max(1, Math.floor(4e6 / (w * 4)));
+  for (let y0 = 0; y0 < h; y0 += band) {
+    const bh = Math.min(band, h - y0), px = cx.getImageData(0, y0, w, bh).data, raw = new Uint8Array(bh * (1 + w * 3));
+    for (let y = 0, o = 0, i = 0; y < bh; y++) { raw[o++] = 0; for (let x = 0; x < w; x++, i += 4) { raw[o++] = px[i]; raw[o++] = px[i + 1]; raw[o++] = px[i + 2]; } }
+    z.push(raw, y0 + bh >= h);
+  }
+  const hd = new Uint8Array(13), dv = new DataView(hd.buffer);
+  dv.setUint32(0, w); dv.setUint32(4, h); hd[8] = 8; hd[9] = 2; // 8비트 RGB
+  return new Blob([new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10]), pngChunk('IHDR', hd), ...idat, pngChunk('IEND', new Uint8Array(0))], { type: 'image/png' });
+}
+
 const canvasToPng = (c) => new Promise((res, rej) => c.toBlob(async (b) => (b ? res(new Uint8Array(await b.arrayBuffer())) : rej(new Error('PNG 변환 실패'))), 'image/png'));
 
 /** 카메라 워터마크(사진 아래쪽 흰 글씨 — 갤럭시 'Galaxy S25 Ultra · 날짜 시간' 등)를 찾아 RGBA 를 직접 고친다. 찾으면 상자 반환 */
@@ -641,13 +673,24 @@ function bgRunStart() {
     if ('mediaSession' in navigator) { navigator.mediaSession.playbackState = 'playing'; bgRunInfo('글자 인식 중'); }
   } catch (e) { bgRun.err = (e && e.name) || '재생 실패'; }
 }
+// 알림창: 제목 = 쪽 진행, 둘째 줄 = 지금 하는 세부 단계와 그 단계를 시작한 시각(오래 멈춘 곳을 알 수 있게)
+let bgSub = { text: '', at: '' };
 function bgRunInfo(msg) {
   if (!('mediaSession' in navigator) || !window.MediaMetadata) return;
-  try { navigator.mediaSession.metadata = new MediaMetadata({ title: 'PDF 도구 · ' + (msg || '글자 인식 중'), artist: '백그라운드에서 계속 인식 중' }); } catch { /* 알림 표시는 없어도 됨 */ }
+  const sub = bgSub.text ? `${bgSub.text} (${bgSub.at}부터)` : '백그라운드에서 계속 인식 중';
+  try { navigator.mediaSession.metadata = new MediaMetadata({ title: 'PDF 도구 · ' + (msg || '글자 인식 중'), artist: sub }); } catch { /* 알림 표시는 없어도 됨 */ }
 }
+new MutationObserver(() => {
+  const t = $('#busySub').textContent.trim();
+  if (!bgRun.on || t === bgSub.text) return;
+  const d = new Date();
+  bgSub = { text: t, at: `${d.getHours()}:${String(d.getMinutes()).padStart(2, '0')}` };
+  bgRunInfo($('#busyMsg').textContent);
+}).observe($('#busySub'), { childList: true, characterData: true, subtree: true });
 function bgRunStop() {
   if (!bgRun.on) return;
   bgRun.on = false;
+  bgSub = { text: '', at: '' };
   if (bgRun.el) { bgRun.el.onpause = null; bgRun.el.pause(); bgRun.el.removeAttribute('src'); bgRun.el.load(); }
   if ('mediaSession' in navigator) { try { navigator.mediaSession.metadata = null; navigator.mediaSession.playbackState = 'none'; } catch { /* 무시 */ } }
 }
@@ -1026,7 +1069,7 @@ async function rereadRegion(w, src, bb, padX, padY, track, margin = 0, scale = 1
   cx.fillStyle = '#fff'; cx.fillRect(0, 0, c.width, c.height);
   if (scale !== 1) cx.imageSmoothingQuality = 'high';
   cx.drawImage(src, x0, y0, cw, ch, m, m, dw, dh);
-  const r = await w.recognize(c, {}, { text: true, blocks: true });
+  const r = await w.recognize(ocrBlob(c), {}, { text: true, blocks: true });
   c.width = c.height = 0;
   const ls = L.linesFromBlocks(r.data.blocks);
   L.applySpacing(ls, r.data.text);
@@ -1059,7 +1102,7 @@ async function rereadStitched(w, src, bb, cuts, gap, track) {
   const cx = c.getContext('2d', { alpha: false });
   cx.fillStyle = '#fff'; cx.fillRect(0, 0, c.width, c.height);
   for (const s of segs) cx.drawImage(src, s.a, y0, s.b - s.a, y1 - y0, s.ox, 0, s.b - s.a, y1 - y0);
-  const r = await w.recognize(c, {}, { text: true, blocks: true });
+  const r = await w.recognize(ocrBlob(c), {}, { text: true, blocks: true });
   c.width = c.height = 0;
   const ls = L.linesFromBlocks(r.data.blocks);
   L.applySpacing(ls, r.data.text);
@@ -1310,7 +1353,7 @@ function startOcr(resume) {
       await step(w.setParameters({ user_defined_dpi: String(Math.round(ocrDpi)), tessedit_pageseg_mode: '3' }));
       // 1차: 그린 그대로 인식
       $('#busySub').textContent = `${stage} · 1차 인식`;
-      let res = await step(w.recognize(base, {}, { text: true, blocks: true }));
+      let res = await step(w.recognize(ocrBlob(base), {}, { text: true, blocks: true }));
       let lines = L.linesFromBlocks(res.data.blocks);
       let pass = '원본';
 
@@ -1323,7 +1366,7 @@ function startOcr(resume) {
           $('#busySub').textContent = `${stage} 준비`;
           await step(nextFrame());
           const pc = track(prepCanvas(base, kind));
-          const r2 = await step(w.recognize(pc, {}, { text: true, blocks: true }));
+          const r2 = await step(w.recognize(ocrBlob(pc), {}, { text: true, blocks: true }));
           pc.width = pc.height = 0; live.delete(pc);
           const l2 = L.linesFromBlocks(r2.data.blocks);
           const sc = L.qualityScore(l2);

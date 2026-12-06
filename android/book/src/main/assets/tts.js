@@ -87,10 +87,79 @@
     stopped: function () { if (Q.length) synth.cancel(); }
   };
 
+  /* ── 앱 첫 화면 단추·마지막 읽던 곳 기록·검색어 표시 ── */
+  var LS = function (k, v) { try { if (v === undefined) return localStorage.getItem(k); localStorage.setItem(k, v); } catch (e) { return null; } };
+  var SS = function (k, v) { try { if (v === undefined) return sessionStorage.getItem(k); if (v === null) sessionStorage.removeItem(k); else sessionStorage.setItem(k, v); } catch (e) { return null; } };
+  function norm(t) { return String(t || '').replace(/\s+/g, ' ').trim(); }
+  // 화면 가운데 위쪽에 걸린 절을 마지막 읽던 곳으로 남긴다
+  function saveLast() {
+    if (!/^\/ch\/\d+$/.test(location.pathname)) return;
+    var A = document.querySelectorAll('article.unit[id^="u"]'), y = innerHeight * 0.3, cur = null;
+    for (var i = 0; i < A.length; i++) { var r = A[i].getBoundingClientRect(); if (r.top <= y) cur = A[i]; else break; }
+    if (!cur && A.length) cur = A[0];
+    if (!cur) return;
+    var h = cur.querySelector('h2,h3'), n = cur.id.slice(1);
+    LS('bk:last', JSON.stringify({ p: location.pathname, id: cur.id, y: Math.round(scrollY), t: n + ' ' + norm(h ? h.textContent : '').replace(/^[\d\s-]+/, ''), at: Date.now() }));
+  }
+  var st = 0;
+  addEventListener('scroll', function () { clearTimeout(st); st = setTimeout(saveLast, 400); }, { passive: true });
+  addEventListener('pagehide', saveLast);
+  // 찾은 말 표시: 앱 첫 화면 검색 결과에서 왔을 때
+  function marks(root, words) {
+    var W = words.map(function (w) { return w.toLowerCase(); }).filter(Boolean), first = null;
+    if (!W.length) return null;
+    var tw = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, { acceptNode: function (n) { return n.parentNode.closest('script,style,.tts,mark.bkhl') ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT; } });
+    var nodes = []; while (tw.nextNode()) nodes.push(tw.currentNode);
+    nodes.forEach(function (n) {
+      var t = n.nodeValue, lo = t.toLowerCase(), out = [], at = 0;
+      for (;;) {
+        var best = -1, bw = '';
+        W.forEach(function (w) { var k = lo.indexOf(w, at); if (k >= 0 && (best < 0 || k < best)) { best = k; bw = w; } });
+        if (best < 0) break;
+        out.push(document.createTextNode(t.slice(at, best)));
+        var m = document.createElement('mark'); m.className = 'bkhl'; m.textContent = t.substr(best, bw.length); out.push(m);
+        if (!first) first = m;
+        at = best + bw.length;
+      }
+      if (!out.length) return;
+      out.push(document.createTextNode(t.slice(at)));
+      var f = document.createDocumentFragment(); out.forEach(function (x) { f.appendChild(x); });
+      n.parentNode.replaceChild(f, n);
+    });
+    return first;
+  }
   addEventListener('DOMContentLoaded', function () {
     var a = document.createElement('a');
-    a.href = '/start.html'; a.textContent = '☰ 앱 메뉴';
-    a.style.cssText = 'position:fixed;left:8px;bottom:8px;z-index:2147483646;background:#f5a623;color:#000;padding:6px 10px;border-radius:16px;font:13px sans-serif;text-decoration:none;opacity:.85';
+    a.href = '/start.html'; a.textContent = '⌂ 홈 · 검색';
+    a.style.cssText = 'position:fixed;left:8px;bottom:8px;z-index:2147483646;background:#f5a623;color:#000;padding:6px 10px;border-radius:16px;font:13px sans-serif;text-decoration:none;opacity:.88';
     document.body.appendChild(a);
+    var css = document.createElement('style');
+    css.textContent = 'mark.bkhl{background:#f5a623;color:#0b1220;border-radius:2px;padding:0 1px}';
+    document.head.appendChild(css);
+    setTimeout(function () {
+      // 이어서 보기: 남겨 둔 화면 위치로
+      var gy = SS('bk:goY');
+      if (gy !== null) { SS('bk:goY', null); scrollTo(0, +gy || 0); }
+      // 검색 결과에서 온 절: 그 절 안의 찾은 말 표시
+      var hl = SS('bk:hl');
+      if (hl !== null && location.hash) {
+        SS('bk:hl', null);
+        var art = document.getElementById(decodeURIComponent(location.hash.slice(1)));
+        if (art) {
+          var m = marks(art, hl.split(' '));
+          (m || art).scrollIntoView({ block: m ? 'center' : 'start' });
+        }
+      }
+      // 카드 검색 결과에서 온 암기카드 화면: 목록의 찾기 칸에 넣어 거른다
+      if (location.pathname === '/cards' && /^#fq=/.test(location.hash)) {
+        var q = decodeURIComponent(location.hash.slice(4)), f = document.getElementById('f-q');
+        if (f) {
+          f.value = q;
+          ['input', 'change', 'keyup', 'search'].forEach(function (t) { f.dispatchEvent(new Event(t, { bubbles: true })); });
+          f.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+          f.dispatchEvent(new KeyboardEvent('keyup', { key: 'Enter', bubbles: true }));
+        }
+      }
+    }, 150);
   });
 })();

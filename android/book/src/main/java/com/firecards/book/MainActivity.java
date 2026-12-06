@@ -83,7 +83,7 @@ public class MainActivity extends Activity implements SpeakService.Listener {
         SpeakService.listener = this;
         createWeb();
         if (saved == null || web.restoreState(saved) == null) {
-            web.loadUrl(BASE + (book.has() ? "/study" : "/start.html"));
+            web.loadUrl(BASE + "/start.html");
         }
         if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
             requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS}, 1);
@@ -133,7 +133,7 @@ public class MainActivity extends Activity implements SpeakService.Listener {
                 root.removeView(view);
                 view.destroy();
                 createWeb();
-                web.loadUrl(url != null ? url : BASE + "/study");
+                web.loadUrl(url != null ? url : BASE + "/start.html");
                 return true;
             }
         });
@@ -282,6 +282,16 @@ public class MainActivity extends Activity implements SpeakService.Listener {
                     toast("파일 선택 창을 열 수 없습니다.");
                 }
             });
+        }
+
+        @JavascriptInterface
+        public boolean copyText(String t) {
+            try {
+                ((ClipboardManager) getSystemService(CLIPBOARD_SERVICE)).setPrimaryClip(ClipData.newPlainText("질문", t));
+                return true;
+            } catch (RuntimeException e) {
+                return false;
+            }
         }
 
         @JavascriptInterface

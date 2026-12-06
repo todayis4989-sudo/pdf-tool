@@ -6,60 +6,162 @@
 <title>소방 웹교재</title>
 <style>
 body{margin:0;background:#0b1220;color:#e6edf7;font:15px/1.6 system-ui,sans-serif}
-main{max-width:560px;margin:0 auto;padding:18px 16px 60px}
-h1{font-size:21px;margin:6px 0 2px}h2{font-size:16px;margin:22px 0 6px;color:#f5a623}
-.sub{color:#9fb0cc;font-size:13px;margin:0 0 14px}
-.btn{display:block;width:100%;box-sizing:border-box;margin:8px 0;padding:13px;border-radius:12px;border:1px solid #3a4f7a;background:#1b2a4a;color:inherit;font:inherit;font-weight:700;text-align:center;text-decoration:none}
+main{max-width:620px;margin:0 auto;padding:14px 14px 70px}
+h1{font-size:19px;margin:4px 0 10px}h2{font-size:16px;margin:24px 0 6px;color:#f5a623}
+.btn{display:block;width:100%;box-sizing:border-box;margin:8px 0;padding:12px;border-radius:12px;border:1px solid #3a4f7a;background:#1b2a4a;color:inherit;font:inherit;font-weight:700;text-align:center;text-decoration:none}
 .pri{background:#8ab4f8;color:#0b1220;border-color:#8ab4f8}
 .row{display:grid;grid-template-columns:1fr 1fr;gap:8px}.row .btn{margin:0}
+.sq{display:flex;gap:6px;margin:6px 0}.sq input,.sq textarea{flex:1;min-width:0;box-sizing:border-box;padding:11px 12px;border-radius:12px;border:1px solid #3a4f7a;background:#111a2e;color:inherit;font:inherit;resize:none}
+.sq .btn{width:auto;margin:0;padding:0 14px;white-space:nowrap}
+.cont{background:#14365c;border-color:#2f6db0;text-align:left;font-weight:600}
+.cont small{display:block;color:#9fb0cc;font-weight:400;font-size:12px}
+#hr p.hn{color:#9fb0cc;font-size:13px;margin:10px 2px 4px}
+.hi{display:block;width:100%;box-sizing:border-box;text-align:left;margin:6px 0;padding:9px 11px;border-radius:10px;border:1px solid #2a3a5a;background:#111a2e;color:inherit;font:inherit}
+.hi b{color:#f5a623;font-weight:700;margin-right:4px}.hi .k{display:inline-block;font-size:11px;padding:0 6px;border-radius:8px;background:#2a3a5a;color:#c9d6ee;margin-right:4px}
+.hi i{display:block;font-style:normal;color:#9fb0cc;font-size:13px;margin-top:3px}
+mark{background:#f5a623;color:#0b1220;border-radius:2px}
 ol{padding-left:20px}li{margin:6px 0}code{background:#111a2e;padding:1px 4px;border-radius:4px}
-.note{color:#9fb0cc;font-size:13px}.msg{min-height:22px;color:#f5a623;font-weight:700}
+.note{color:#9fb0cc;font-size:13px}.msg{min-height:20px;color:#f5a623;font-weight:700;margin:4px 0}
 .del{background:none;border:1px solid #6b2a2a;color:#f28b82}
+details{margin-top:18px}summary{color:#f5a623;font-weight:700;padding:6px 0}
 </style>
 </head>
 <body>
 <main>
   <h1>정리된 소방기술사 · 웹 교재</h1>
-  <p class="sub" id="sub">확인 중…</p>
-  <p class="msg" id="msg"></p>
-
   <div id="have" hidden>
+    <div class="sq"><input id="hq" type="search" placeholder="교재·암기카드 검색" enterkeyhint="search" autocomplete="off"><button class="btn pri" id="hgo" type="button">찾기</button></div>
+    <div class="sq"><textarea id="aq" rows="1" placeholder="Claude에게 질문" enterkeyhint="send"></textarea><button class="btn" id="ago" type="button">Claude 열기</button></div>
+    <p class="msg" id="msg"></p>
+    <div id="hr"></div>
+    <button class="btn cont" id="cont" type="button" hidden></button>
     <div class="row"><a class="btn pri" href="/study">📖 교재</a><a class="btn pri" href="/cards">🃏 암기카드</a></div>
   </div>
+  <p class="msg" id="msg0"></p>
 
-  <h2 id="h-get">교재 가져오기</h2>
-  <ol>
-    <li>아래 「내보내기 글 복사」를 누릅니다.</li>
-    <li>크롬에서 북마크를 하나 만들고(⋮ → ☆), ⋮ → ★ 로 「북마크 수정」을 엽니다. 폴더는 <b>모바일 북마크</b>, 이름은 <code>교재저장</code>, URL 칸은 모두 지우고 복사한 글을 붙여 넣습니다.</li>
-    <li>크롬 탭에서 로그인된 웹 교재를 열고, 주소창에 <code>교재저장</code> 입력 → ☆ 교재저장을 누릅니다. 맨 위 주황색 줄에 진행이 나오고 <code>fpe-book.fpe</code> 가 다운로드 폴더에 저장됩니다.</li>
-    <li>이 앱에서 「교재 파일 가져오기」를 눌러 그 파일을 고릅니다.</li>
-  </ol>
-  <button class="btn" id="cp" type="button">내보내기 글 복사</button>
-  <button class="btn pri" id="imp" type="button">교재 파일 가져오기</button>
-  <p class="note">교재가 고쳐지면 3~4번을 다시 하면 새 내용으로 바뀝니다. 암기 표시는 그대로 남습니다.</p>
-
-  <h2>듣기</h2>
-  <p class="note">교재의 「설명 듣기」「이 장 이어 듣기」는 휴대폰의 한국어 음성으로 읽습니다. 화면을 꺼도 이어서 읽습니다.</p>
-  <button class="btn" id="vs" type="button">음성 설정 열기</button>
-
-  <h2>알아 둘 것</h2>
-  <p class="note">본인 계정으로 받은 교재를 이 휴대폰에서만 보는 개인 보관용입니다. 파일을 다른 사람에게 보내지 마세요. 댓글·의견 보내기·서버에 저장되는 진도는 이 앱에서 쓸 수 없습니다(암기 표시는 휴대폰에 저장).</p>
-  <button class="btn del" id="del" type="button" hidden>교재 지우기</button>
-  <p class="note" id="ver"></p>
+  <details id="mg">
+    <summary id="h-get">교재 가져오기</summary>
+    <p class="note" id="sub"></p>
+    <ol>
+      <li>아래 「내보내기 글 복사」를 누릅니다.</li>
+      <li>크롬에서 북마크를 하나 만들고(⋮ → ☆), ⋮ → ★ 로 「북마크 수정」을 엽니다. 폴더는 <b>모바일 북마크</b>, 이름은 <code>교재저장</code>, URL 칸은 모두 지우고 복사한 글을 붙여 넣습니다.</li>
+      <li>크롬 탭에서 로그인된 웹 교재를 열고, 주소창에 <code>교재저장</code> 입력 → ☆ 교재저장을 누릅니다. 맨 위 주황색 줄에 진행이 나오고 <code>fpe-book.fpe</code> 가 다운로드 폴더에 저장됩니다.</li>
+      <li>이 앱에서 「교재 파일 가져오기」를 눌러 그 파일을 고릅니다.</li>
+    </ol>
+    <button class="btn" id="cp" type="button">내보내기 글 복사</button>
+    <button class="btn pri" id="imp" type="button">교재 파일 가져오기</button>
+    <p class="note">교재가 고쳐지면 3~4번을 다시 하면 새 내용으로 바뀝니다. 암기 표시는 그대로 남습니다.</p>
+    <h2>듣기</h2>
+    <p class="note">교재의 「설명 듣기」「이 장 이어 듣기」는 휴대폰의 한국어 음성으로 읽습니다. 화면을 꺼도 이어서 읽고, 알림에서 멈출 수 있습니다.</p>
+    <button class="btn" id="vs" type="button">음성 설정 열기</button>
+    <h2>알아 둘 것</h2>
+    <p class="note">본인 계정으로 받은 교재를 이 휴대폰에서만 보는 개인 보관용입니다. 파일을 다른 사람에게 보내지 마세요. 댓글·의견 보내기·서버 진도 기록은 이 앱에서 쓸 수 없습니다(암기 표시는 휴대폰에 저장).</p>
+    <button class="btn del" id="del" type="button" hidden>교재 지우기</button>
+    <p class="note" id="ver"></p>
+  </details>
 </main>
 <script>
-const A=window.App,$=id=>document.getElementById(id),msg=t=>{$('msg').textContent=t||''};
-function render(){let i={};try{i=JSON.parse(A.info())}catch(e){}
-  $('have').hidden=!i.has;$('del').hidden=!i.has;
-  $('sub').textContent=i.has?('가져온 날: '+new Date(i.time).toLocaleString('ko-KR',{dateStyle:'medium',timeStyle:'short'})):'아직 가져온 교재가 없습니다. 아래 순서대로 가져오세요.';
-  $('h-get').textContent=i.has?'교재 새로 가져오기':'교재 가져오기';
-  $('ver').textContent='앱 '+A.version()}
+const A=window.App,$=id=>document.getElementById(id);
+const msg=t=>{$('msg').textContent=t||'';$('msg0').textContent=$('have').hidden?(t||''):''};
+const esc=t=>String(t).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const norm=t=>String(t||'').replace(/\s+/g,' ').trim();
+const LS=k=>{try{return localStorage.getItem(k)}catch(e){return null}};
+const SS=(k,v)=>{try{sessionStorage.setItem(k,v)}catch(e){}};
+let info={};
+
+function render(){try{info=JSON.parse(A.info())}catch(e){info={}}
+  $('have').hidden=!info.has;$('del').hidden=!info.has;$('mg').open=!info.has;
+  $('sub').textContent=info.has?('가져온 날: '+new Date(info.time).toLocaleString('ko-KR',{dateStyle:'medium',timeStyle:'short'})):'아직 가져온 교재가 없습니다. 아래 순서대로 가져오세요.';
+  $('h-get').textContent=info.has?'교재 새로 가져오기 · 설정':'교재 가져오기';
+  $('ver').textContent='앱 '+A.version();drawCont()}
+
+// ── 마지막 읽던 곳 ──
+function drawCont(){let l=null;try{l=JSON.parse(LS('bk:last')||'null')}catch(e){}
+  const b=$('cont');if(!info.has||!l||!l.p){b.hidden=true;return}
+  b.hidden=false;b.innerHTML='▶ 이어서 보기 · '+esc(l.t||l.p)+'<small>'+new Date(l.at).toLocaleString('ko-KR',{dateStyle:'short',timeStyle:'short'})+' 에 읽던 곳</small>';
+  b.onclick=()=>{SS('bk:goY',String(l.y||0));location.href=l.p}}
+
+// ── 색인: 장 페이지 16개의 절과 암기카드(가져온 파일에서, 이 화면을 열 때마다 만든다) ──
+let IX=null,building=null;
+function strip(h){const d=document.createElement('div');d.innerHTML=h;return norm(d.textContent)}
+// 문자열·대괄호 짝을 맞춰 JSON 덩어리를 꺼낸다
+function chunkAt(t,s){let d=0,q=false,e=false,i;const o=t[s],c=o==='{'?'}':']';
+  for(i=s;i<t.length;i++){const ch=t[i];if(q){if(e)e=false;else if(ch==='\\')e=true;else if(ch==='"')q=false;continue}
+    if(ch==='"')q=true;else if(ch==='{'||ch==='[')d++;else if(ch==='}'||ch===']'){d--;if(!d)break}}
+  return t.slice(s,i+1)}
+function cardsOf(t){let v=null,i=t.indexOf('{"cards":');
+  if(i>=0){try{v=JSON.parse(chunkAt(t,i)).cards}catch(e){v=null}}
+  if(!v){i=t.indexOf('"cards":[');if(i>=0){try{v=JSON.parse(chunkAt(t,i+8))}catch(e){v=null}}}
+  if(!Array.isArray(v))return[];
+  return v.map((c,k)=>{const vals=Array.isArray(c)?c:(c&&typeof c==='object'?Object.values(c):[c]);
+    const S=vals.filter(x=>typeof x==='string').map(strip).filter(Boolean),u=S.find(x=>/^\d+\s*-\s*\d+$/.test(x))||'',T=S.filter(x=>x!==u);
+    return{k:'c',n:k,u,h:T[0]||'',t:T.slice(1).join(' · ')}}).filter(c=>c.h||c.t)}
+async function build(){if(IX)return IX;if(building)return building;
+  building=(async()=>{const P=new DOMParser,X=[];
+    for(let c=1;c<=16;c++){msg('검색 준비 중… '+c+'/16');let h;
+      try{const r=await fetch('/ch/'+c);if(!r.ok)continue;h=P.parseFromString(await r.text(),'text/html')}catch(e){continue}
+      const ct=('제'+c+'장 '+norm((h.querySelector('h1')||{}).textContent||'').replace(/^제\s*\d+\s*장\s*/,'')).trim();
+      h.querySelectorAll('article.unit[id^="u"]').forEach(a=>{const t=a.querySelector('h2,h3');const title=norm(t?t.textContent:'').replace(/^[\d\s-]+/,'');
+        const cl=a.cloneNode(true);cl.querySelectorAll('script,style,button,.tts,h2,h3,header').forEach(n=>n.remove());
+        X.push({k:'s',p:'/ch/'+c,id:a.id,n:a.id.slice(1),c:ct,h:title,t:norm(cl.textContent)})})}
+    msg('검색 준비 중… 암기카드');
+    try{const r=await fetch('/cards');if(r.ok)cardsOf(await r.text()).forEach(x=>X.push(x))}catch(e){}
+    X.forEach(o=>{o.ns=(o.h+' '+o.u+' '+o.t).toLowerCase().replace(/\s+/g,'');o.nh=(o.h+o.u).toLowerCase().replace(/\s+/g,'')});
+    IX=X;msg('');return X})();
+  return building}
+
+// ── 검색: 띄어 쓴 말이 모두 들어간 절·카드(띄어쓰기는 무시하고 비교) ──
+const LIM=30;let HQ='',HIT=[],shown=0;
+const rx=w=>w.replace(/[.*+?^${}()|[\]\\]/g,'\\$&');
+function words(q){return norm(q).split(' ').filter(Boolean)}
+function snip(o,W){const t=o.t,lo=t.toLowerCase();let at=-1;for(const w of W){const k=lo.indexOf(w.toLowerCase());if(k>=0&&(at<0||k<at))at=k}
+  const s=Math.max(0,at-50),x=(s?'…':'')+t.slice(s,s+150)+(t.length>s+150?'…':'');return hl(x,W)}
+function hl(x,W){const r=new RegExp('('+W.map(rx).join('|')+')','gi');return esc(x).replace(r,'<mark>$1</mark>')}
+async function search(q,keepY){HQ=norm(q);const H=$('hr');if(!HQ){H.innerHTML='';HIT=[];save();return}
+  const X=await build(),W=words(HQ),K=W.map(w=>w.toLowerCase().replace(/\s+/g,''));
+  HIT=X.filter(o=>K.every(k=>o.ns.includes(k))).map(o=>({o,s:(K.every(k=>o.nh.includes(k))?2:0)+(o.k==='s'?1:0)})).sort((a,b)=>b.s-a.s).map(x=>x.o);
+  shown=Math.max(LIM,keepY&&history.state&&history.state.n||0);draw(W);save()}
+function draw(W){W=W||words(HQ);const S=HIT.filter(o=>o.k==='s').length,C=HIT.length-S;
+  let h='<p class="hn">「'+esc(HQ)+'」 교재 '+S+'절 · 암기카드 '+C+'장</p>';
+  h+=HIT.slice(0,shown).map((o,i)=>o.k==='s'
+    ?'<button class="hi" data-i="'+i+'"><span class="k">교재</span><b>'+esc(o.n)+'</b>'+hl(o.h,W)+'<i>'+esc(o.c)+' · '+snip(o,W)+'</i></button>'
+    :'<button class="hi" data-i="'+i+'"><span class="k">카드</span>'+(o.u?'<b>'+esc(o.u)+'</b>':'')+hl(o.h,W)+(o.t?'<i>'+snip(o,W)+'</i>':'')+'</button>').join('');
+  if(HIT.length>shown)h+='<button class="btn" id="more" type="button">더 보기 ('+(HIT.length-shown)+')</button>';
+  if(!HIT.length)h+='<p class="note">찾은 것이 없습니다. 낱말을 줄이거나 바꿔 보세요.</p>';
+  $('hr').innerHTML=h;const m=$('more');if(m)m.onclick=()=>{shown+=LIM;draw();save()}}
+$('hr').addEventListener('click',e=>{const b=e.target.closest('.hi');if(!b)return;const o=HIT[+b.dataset.i];save();
+  if(o.k==='s'){SS('bk:hl',words(HQ).join(' '));location.href=o.p+'#'+o.id}
+  else location.href='/cards#fq='+encodeURIComponent(words(HQ)[0]||'')});
+function save(){try{history.replaceState({q:HQ,n:shown,y:Math.round(scrollY)},'')}catch(e){}}
+let sy=0;addEventListener('scroll',()=>{clearTimeout(sy);sy=setTimeout(save,300)},{passive:true});
+$('hgo').onclick=()=>{$('hq').blur();search($('hq').value)};
+$('hq').addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();$('hq').blur();search($('hq').value)}});
+$('hq').addEventListener('focus',()=>{if(info.has)build()},{once:true});
+
+// ── Claude 질문: 질문 낱말이 많이 든 교재 절을 찾아 그 글을 함께 보낸다 ──
+async function ask(){const q=norm($('aq').value);if(!q)return;
+  const X=await build(),W=words(q).filter(w=>w.length>=2).map(w=>w.toLowerCase().replace(/[?？.,!]+$/,''));
+  const sc=o=>W.reduce((s,w)=>s+(o.nh.includes(w)?3:0)+(o.ns.includes(w)?1:0),0);
+  const top=X.filter(o=>o.k==='s').map(o=>({o,s:sc(o)})).filter(x=>x.s>0).sort((a,b)=>b.s-a.s).slice(0,3).map(x=>x.o);
+  const ref=top.map(o=>'■ '+o.n+' '+o.h+' ('+o.c+')\n'+o.t.slice(0,900)).join('\n\n');
+  const p=['[소방 웹교재 앱에서 보낸 질문]','질문: '+q,'',top.length?'참고: 『정리된 소방기술사』(박내석) 웹 교재에서 질문 낱말이 많이 든 절의 글입니다.\n\n'+ref:'(교재에서 관련 절을 찾지 못함)','','위 교재 글을 근거로 답해 주세요. 교재에 없는 내용은 근거(법령·NFPC/NFTC·KS·NFPA 등 1차 자료)를 밝혀 구분해 주세요.'].join('\n');
+  const ok=A.copyText(p);location.href='https://claude.ai/new?q='+encodeURIComponent(p);
+  $('hr').innerHTML='<p class="hn">Claude 에 보낸 참고 절</p>'+(top.length?top.map(o=>'<button class="hi" data-j="'+esc(o.p+'#'+o.id)+'"><span class="k">교재</span><b>'+esc(o.n)+'</b>'+esc(o.h)+'<i>'+esc(o.c)+'</i></button>').join(''):'<p class="note">관련 절을 찾지 못해 질문만 보냈습니다.</p>');
+  msg('Claude 새 대화를 열었습니다'+(ok?'. 입력칸이 비어 있으면 길게 눌러 붙여넣기 하세요(질문을 복사해 둠).':'.'));$('aq').value='';$('aq').blur()}
+$('hr').addEventListener('click',e=>{const b=e.target.closest('.hi[data-j]');if(b)location.href=b.dataset.j});
+$('ago').onclick=ask;
+$('aq').addEventListener('keydown',e=>{if(e.key==='Enter'&&!e.shiftKey){e.preventDefault();ask()}});
+$('aq').addEventListener('input',()=>{const a=$('aq');a.style.height='auto';a.style.height=Math.min(a.scrollHeight,140)+'px'});
+
+// ── 관리 ──
 $('cp').onclick=()=>{msg(A.copyExport()?'복사했습니다. 크롬 북마크 URL 칸에 붙여 넣으세요.':'복사하지 못했습니다.')};
 $('imp').onclick=()=>A.importBook();
 $('vs').onclick=()=>A.voiceSettings();
-$('del').onclick=()=>{if(confirm('가져온 교재를 지울까요?\n(암기 표시 기록은 남습니다)')){A.deleteBook();render();msg('지웠습니다.')}};
-window.app={busy:t=>msg(t),done(ok,n){render();msg(ok?'가져왔습니다('+n+'개 파일).':'교재 파일이 아니거나 읽지 못했습니다. 「교재저장」으로 받은 fpe-book.fpe 파일을 고르세요.');if(ok)setTimeout(()=>{location.href='/study'},700)}};
+$('del').onclick=()=>{if(confirm('가져온 교재를 지울까요?\n(암기 표시 기록은 남습니다)')){A.deleteBook();IX=null;building=null;$('hr').innerHTML='';render();msg('지웠습니다.')}};
+window.app={busy:t=>msg(t),done(ok,n){IX=null;building=null;render();msg(ok?'가져왔습니다('+n+'개 파일).':'교재 파일이 아니거나 읽지 못했습니다. 「교재저장」으로 받은 fpe-book.fpe 파일을 고르세요.')}};
 render();
+// 뒤로 와서 다시 열렸을 때: 검색어·더 보기·위치 그대로
+addEventListener('pageshow',()=>{drawCont();const s=history.state;if(s&&s.q&&info.has){$('hq').value=s.q;search(s.q,true).then(()=>scrollTo(0,s.y||0))}});
 </script>
 </body>
 </html>

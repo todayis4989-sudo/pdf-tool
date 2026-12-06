@@ -160,27 +160,105 @@
       document.body.style.paddingTop = '48px';
     }
   }
-  // 여기서부터 듣기: 화면에 걸린 절부터 이어 듣기(사이트의 「여기부터 이어 듣기」 단추를 대신 누름)
-  var playing = null;
-  function listenBtn() {
-    if (!document.querySelector('.tts-chain,.tts-play')) return;
-    var b = document.createElement('button');
-    b.type = 'button'; b.className = 'bkplay'; b.title = '여기서부터 듣기';
-    b.textContent = '▶';
-    b.onclick = function () {
-      if (synth.speaking) {
-        var st = playing && playing.querySelector('.tts-stop');
-        if (st) st.click(); else synth.cancel();
-        playing = null;
-      } else {
-        var a = curArt(), k = a && (a.querySelector('.tts-chain') || a.querySelector('.tts-play'));
-        if (k) { playing = a; k.click(); }
+  /* ── 대본 문단부터 듣기 ──
+   * 절마다 「낭독 대본」(ol.script)의 문단을 본문 줄과 짝지어, 본문에서 그 문단이 시작되는 자리와 대본 문단 앞에 ▶번호 동그라미를 둔다.
+   * 누르면 그 문단부터 끝까지 읽고, 다음 절로 이어 간다. 짝짓기: 두 글에 함께 든 글자 2개 묶음 + 첫째·둘째 ↔ ①·② */
+  var ORD = ['첫째', '둘째', '셋째', '넷째', '다섯째', '여섯째', '일곱째', '여덟째', '아홉째', '열째'], CIR = '①②③④⑤⑥⑦⑧⑨⑩';
+  function grams(t) { t = String(t).replace(/[^가-힣a-zA-Z0-9]/g, '').toLowerCase(); var g = {}, n = 0; for (var i = 0; i + 1 < t.length; i++) { var k = t.substr(i, 2); if (!g[k]) { g[k] = 1; n++; } } return { g: g, n: n }; }
+  function sim(a, b) { if (!a.n || !b.n) return 0; var c = 0; for (var k in b.g) if (a.g[k]) c++; return c / Math.sqrt(a.n * b.n) + (c / b.n) * 0.3; }
+  // 본문 줄: 글이 직접 들어 있는 칸을 가장 가까운 블록(줄) 단위로 모은다. 표·「정의 | 내용」 같은 한 줄은 줄 전체를 한 칸으로 본다
+  function blocksOf(art) {
+    var out = [], seen = [], cs = function (e) { return getComputedStyle(e).display; };
+    var tw = document.createTreeWalker(art, NodeFilter.SHOW_TEXT, null), n;
+    while ((n = tw.nextNode())) {
+      if (!n.nodeValue.trim()) continue;
+      var e = n.parentNode;
+      if (!e || e.closest('.tts,script,style,svg,button,.bkp,summary')) continue;
+      while (e !== art && /^inline/.test(cs(e))) e = e.parentNode;
+      if (e === art) continue;
+      if (cs(e) === 'table-cell') e = e.parentNode;
+      var pa = e.parentNode;
+      if (pa && pa !== art && /flex|grid|table-row/.test(cs(pa)) && pa.children.length <= 4 && norm(pa.textContent).length < 400) e = pa;
+      if (seen.indexOf(e) >= 0) continue;
+      seen.push(e);
+      var t = norm(e.textContent); if (t.length < 2) continue;
+      out.push({ e: e, t: t, g: grams(t), c: CIR.indexOf(t.charAt(0)) });
+    }
+    // 안에 다른 줄을 품은 칸(바깥 상자)은 빼고 가장 안쪽 줄만
+    return out.filter(function (b) { return !out.some(function (o) { return o !== b && b.e.contains(o.e); }); });
+  }
+  function align(P, B) {
+    // 대본 문단 순서대로, 본문 줄도 앞에서 뒤로만 가게(되돌아가지 않게) 점수 합이 가장 큰 짝을 찾는다
+    var n = P.length, m = B.length, S = [], D = [], F = [];
+    for (var i = 0; i < n; i++) {
+      S[i] = []; var oi = -1; for (var o = 0; o < ORD.length; o++) if (P[i].t.indexOf(ORD[o] + ',') === 0 || P[i].t.indexOf(ORD[o] + ' ') === 0) oi = o;
+      for (var j = 0; j < m; j++) { var s = sim(P[i].g, B[j].g); if (oi >= 0 && B[j].c === oi) s += 2; S[i][j] = s; }
+    }
+    for (i = 0; i < n; i++) {
+      D[i] = []; F[i] = []; var best = -1, bj = 0;
+      for (j = 0; j < m; j++) {
+        if (i) { if (D[i - 1][j] > best) { best = D[i - 1][j]; bj = j; } } else best = 0;
+        D[i][j] = S[i][j] + best; F[i][j] = bj;
       }
-      setTimeout(paint, 300);
-    };
-    function paint() { var on = synth.speaking; b.textContent = on ? '■' : '▶'; b.classList.toggle('on', on); }
-    setInterval(paint, 700);
-    document.body.appendChild(b);
+    }
+    var r = [], j2 = 0, bv = -1;
+    for (j = 0; j < m; j++) if (D[n - 1][j] > bv) { bv = D[n - 1][j]; j2 = j; }
+    for (i = n - 1; i >= 0; i--) { r[i] = S[i][j2] >= 0.12 ? j2 : -1; j2 = F[i][j2]; }
+    return r;
+  }
+  var cur = null, pgen = 0, userY = 0;
+  addEventListener('touchstart', function () { userY = Date.now(); }, { passive: true });
+  function pill() {
+    var p = document.getElementById('bkpill');
+    if (!p) { p = document.createElement('button'); p.id = 'bkpill'; p.type = 'button'; p.onclick = stopScript; document.body.appendChild(p); }
+    return p;
+  }
+  function stopScript() { pgen++; if (cur) { mark(null); cur = null; } synth.cancel(); var p = document.getElementById('bkpill'); if (p) p.hidden = true; }
+  function mark(it) {
+    document.querySelectorAll('.bknow').forEach(function (e) { e.classList.remove('bknow'); });
+    if (!it) return;
+    it.li.classList.add('bknow');
+    var b = it.blk; if (b) { b.classList.add('bknow'); if (Date.now() - userY > 4000) { var r = b.getBoundingClientRect(); if (r.top < 90 || r.bottom > innerHeight - 40) b.scrollIntoView({ block: 'center', behavior: 'smooth' }); } }
+  }
+  function playFrom(A, ai, k) {
+    var a = A[ai]; if (!a) { stopScript(); return; }
+    pgen++; var g = pgen; synth.cancel(); cur = a;
+    var rs = a.art.querySelector('select.tts-rate,.tts-rate select,.tts-rate'), rate = rs && +rs.value > 0 ? +rs.value : 1;
+    var p = pill(); p.hidden = false;
+    for (var i = k; i < a.items.length; i++) (function (it, last) {
+      var u = new Utt(it.text); u.lang = 'ko-KR'; u.rate = rate;
+      u.onstart = function () { if (g !== pgen) return; mark(it); p.textContent = '■ 멈춤 · ' + a.no + ' 대본 ' + it.n + '/' + a.items.length; };
+      u.onend = function () { if (g !== pgen || !last) return; playFrom(A, ai + 1, 0); };
+      u.onerror = function () { if (g === pgen && cur) { mark(null); cur = null; p.hidden = true; } };
+      synth.speak(u);
+    })(a.items[i], i === a.items.length - 1);
+  }
+  function scriptButtons() {
+    var arts = document.querySelectorAll('article.unit[id^="u"]'), A = [];
+    arts.forEach(function (art) {
+      var lis = art.querySelectorAll('ol.script li'); if (!lis.length) return;
+      var P = [].map.call(lis, function (li) { var t = norm(li.textContent); return { li: li, t: t, g: grams(t) }; });
+      var B = blocksOf(art), M = B.length ? align(P, B) : [];
+      // 문단이 덮는 범위의 첫 줄로 당긴다: 앞 짝 뒤 ~ 지금 짝 앞에서, 이 문단 글에 거의 다 들어 있고 앞 문단보다 이 문단에 더 맞는 첫 줄
+      var cont = function (a, b) { if (!b.n) return 0; var c = 0; for (var q in b.g) if (a.g[q]) c++; return c / b.n; };
+      for (var k2 = 0; k2 < M.length; k2++) {
+        if (M[k2] < 0) continue;
+        var lo = -1; for (var z = k2 - 1; z >= 0; z--) if (M[z] >= 0) { lo = M[z]; break; }
+        for (var j3 = lo + 1; j3 < M[k2]; j3++) {
+          var me = cont(P[k2].g, B[j3].g), pv = k2 ? cont(P[k2 - 1].g, B[j3].g) : 0;
+          if (me >= 0.6 && me > pv + 0.1) { M[k2] = j3; break; }
+        }
+      }
+      var a = { art: art, no: art.id.slice(1), items: [] }, ai = A.length; A.push(a);
+      // 한 본문 줄에 대본 문단 여럿이 짝지어지면 가장 잘 맞는 문단 번호만 그 줄에 붙인다
+      var W = {}, WS = {}; M.forEach(function (j, k) { if (j < 0) return; var sc = sim(P[k].g, B[j].g) + (/^(첫째|둘째|셋째|넷째|다섯째|여섯째|일곱째|여덟째|아홉째|열째)[, ]/.test(P[k].t) && B[j].c >= 0 ? 2 : 0); if (!(j in W) || sc > WS[j]) { W[j] = k; WS[j] = sc; } });
+      P.forEach(function (x, k) {
+        var it = { li: x.li, text: x.li.textContent, n: k + 1, blk: M[k] >= 0 ? B[M[k]].e : null }; a.items.push(it);
+        var mk = function () { var b = document.createElement('button'); b.type = 'button'; b.className = 'bkp'; b.title = '대본 ' + (k + 1) + '부터 듣기'; b.innerHTML = '▶<small>' + (k + 1) + '</small>'; b.onclick = function (e) { e.preventDefault(); e.stopPropagation(); if (cur && it.li.classList.contains('bknow')) stopScript(); else playFrom(A, ai, k); }; return b; };
+        x.li.insertBefore(mk(), x.li.firstChild);
+        if (it.blk && W[M[k]] === k) { var host = it.blk.tagName === 'TR' ? (it.blk.cells[0] || it.blk) : it.blk; host.insertBefore(mk(), host.firstChild); }
+      });
+    });
   }
   addEventListener('DOMContentLoaded', function () {
     var css = document.createElement('style');
@@ -190,12 +268,13 @@
       + '.bkrow .bkq{flex:1;min-width:0;padding:7px 10px;border-radius:10px;border:1px solid #3a4f7a;background:#111a2e;color:#e6edf7;font:inherit}'
       + '.bkrow button,.bkrow .bkh{flex:none;padding:7px 10px;border-radius:10px;border:1px solid #3a4f7a;background:#1b2a4a;color:#e6edf7;font:inherit;font-weight:700;text-decoration:none;line-height:1.2}'
       + '.bkrow .bkf{background:#8ab4f8;color:#0b1220;border-color:#8ab4f8}.bkrow .bkc{background:#f5a623;color:#0b1220;border-color:#f5a623}'
-      + '.bkplay{position:fixed;right:14px;bottom:18px;z-index:2147483646;width:56px;height:56px;border-radius:50%;border:none;background:#8ab4f8;color:#0b1220;font:22px sans-serif;box-shadow:0 3px 10px rgba(0,0,0,.5);opacity:.92}'
-      + '.bkplay.on{background:#f5a623}';
+      + '.bkp{display:inline-flex;align-items:center;justify-content:center;vertical-align:middle;width:28px;height:28px;margin:0 6px 2px 0;padding:0;border-radius:50%;border:1.5px solid #8ab4f8;background:#16233d;color:#8ab4f8;font:11px/1 sans-serif;cursor:pointer;flex:none}'
+      + '.bkp small{font-size:9px;margin-left:1px}.bknow{outline:2px solid #f5a623;outline-offset:3px;border-radius:4px}'
+      + '#bkpill{position:fixed;left:50%;bottom:14px;transform:translateX(-50%);z-index:2147483646;padding:9px 16px;border-radius:20px;border:none;background:#f5a623;color:#0b1220;font:bold 14px sans-serif;box-shadow:0 3px 10px rgba(0,0,0,.5)}#bkpill[hidden]{display:none}';
     document.head.appendChild(css);
     if (location.pathname.indexOf('/bk/') === 0) return; // 앱이 만든 카드 화면은 자체 검색·듣기가 있음
     topRow();
-    listenBtn();
+    if (/^\/ch\/\d+$/.test(location.pathname)) scriptButtons();
     setTimeout(function () {
       // 이어서 보기: 남겨 둔 화면 위치로
       var gy = SS('bk:goY');

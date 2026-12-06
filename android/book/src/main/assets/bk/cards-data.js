@@ -68,7 +68,7 @@
   }
   // 읽기용 글: 줄·항목 끝마다 ‖ (읽을 때 1초 쉼), 표 칸은 쉼표
   function spk(h) {
-    return norm(String(h || '').replace(/<(script|style)[\s\S]*?<\/\1>/gi, ' ').replace(/<br\s*\/?>/gi, '‖ ').replace(/<\/(div|p|li|tr|h\d|dt|dd)>/gi, '‖ ').replace(/<\/t[dh]>/gi, ', ').replace(/<[^>]*>/g, ' ')
+    return norm(String(h || '').replace(/<span class="sr">/g, ' 루트 ').replace(/<(script|style)[\s\S]*?<\/\1>/gi, ' ').replace(/<br\s*\/?>/gi, '‖ ').replace(/<\/(div|p|li|tr|h\d|dt|dd)>/gi, '‖ ').replace(/<\/t[dh]>/gi, ', ').replace(/<[^>]*>/g, ' ')
       .replace(/&nbsp;/g, ' ').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&'))
       .replace(/\s*,\s*‖/g, '‖').replace(/\s*‖[\s‖]*/g, '‖ ').replace(/^(‖\s*)+|(\s*‖)+\s*$/g, '');
   }
@@ -80,7 +80,62 @@
     Object.defineProperty(r, 1, { get: function () { return mk()[1]; }, enumerable: true });
     return r;
   }
-  function html(v) {
+  // √ 글자를 교재 카드와 같은 루트 그림(span.sr: 근호 + 근호 안 전체를 덮는 가로줄)으로 바꾼다
+  //  √(…) → 괄호 안 전체(괄호는 뺀다, 분수 같은 요소가 섞여도 짝 괄호까지) / √P·√2gh·√ΔP → 바로 뒤 한 덩어리 / √ 바로 뒤가 요소면 그 요소
+  var SRW = '<span class="rw" aria-hidden="true"><svg viewBox="0 0 10 20" preserveAspectRatio="none"><path d="M0 12.6 L2.2 11.4 L5 19.6 L9.7 .28 L10 .28"/></svg></span>';
+  var TOK = /^[A-Za-z0-9.Ͱ-Ͽ₀-₉²³¹⁰-⁹']+/;
+  function sqrNode(el) {
+    var doc = el.ownerDocument;
+    for (var c = el.firstChild; c; c = c.nextSibling) if (c.nodeType === 1 && !/^(SCRIPT|STYLE|SVG|svg)$/.test(c.tagName) && !(c.classList && c.classList.contains('sr'))) sqrNode(c);
+    var t = el.firstChild;
+    while (t) {
+      if (t.nodeType !== 3 || t.nodeValue.indexOf('√') < 0) { t = t.nextSibling; continue; }
+      var v = t.nodeValue, k = v.indexOf('√'), bef = v.slice(0, k), aft = v.slice(k + 1), body = [], rest = null, m;
+      var a2 = aft.replace(/^\s+/, '');
+      if (a2.charAt(0) === '(') {
+        var d = 1, s = a2.slice(1), i, n = t.nextSibling, buf = '';
+        for (i = 0; i < s.length; i++) { if (s[i] === '(') d++; else if (s[i] === ')' && !--d) break; }
+        if (i < s.length) { body.push(doc.createTextNode(s.slice(0, i))); rest = s.slice(i + 1); }
+        else {
+          if (s) body.push(doc.createTextNode(s));
+          while (n && rest === null) {
+            var nx = n.nextSibling;
+            if (n.nodeType === 3) {
+              var w = n.nodeValue;
+              for (i = 0; i < w.length; i++) { if (w[i] === '(') d++; else if (w[i] === ')' && !--d) break; }
+              if (i < w.length) { body.push(doc.createTextNode(w.slice(0, i))); n.nodeValue = w.slice(i + 1); rest = ''; }
+              else body.push(n);
+            } else body.push(n);
+            n = nx;
+          }
+          if (rest === null) body = [];
+        }
+      } else if ((m = TOK.exec(a2))) {
+        body.push(doc.createTextNode(m[0])); rest = a2.slice(m[0].length);
+        if (!rest) { var sb = t.nextSibling; while (sb && sb.nodeType === 1 && /^(SUB|SUP)$/.test(sb.tagName)) { var x = sb.nextSibling; body.push(sb); sb = x; } }
+      } else if (!a2 && t.nextSibling && t.nextSibling.nodeType === 1) {
+        var e = t.nextSibling; body.push(e); var e2 = e.nextSibling;
+        while (e2 && e2.nodeType === 1 && /^(SUB|SUP)$/.test(e2.tagName)) { var y = e2.nextSibling; body.push(e2); e2 = y; }
+        rest = '';
+      }
+      if (!body.length || rest === null) {           // 덮을 곳을 못 찾으면 글자 그대로 두고 다음으로
+        var keep = doc.createTextNode(bef + '√'); el.insertBefore(keep, t); t.nodeValue = aft; continue;
+      }
+      var sr = doc.createElement('span'); sr.className = 'sr'; sr.innerHTML = SRW;
+      var si = doc.createElement('span'); si.className = 'si'; sr.appendChild(si);
+      body.forEach(function (x) { if (x.parentNode) x.parentNode.removeChild(x); si.appendChild(x); });
+      var after = doc.createTextNode(rest);
+      el.insertBefore(sr, t.nextSibling); el.insertBefore(after, sr.nextSibling);
+      if (bef) t.nodeValue = bef; else el.removeChild(t);
+      t = after;
+    }
+  }
+  function sqr(h) {
+    if (!h || h.indexOf('√') < 0 || typeof document === 'undefined') return h;
+    try { var tp = document.createElement('template'); tp.innerHTML = h; sqrNode(tp.content); return tp.innerHTML; } catch (e) { return h; }
+  }
+  function html(v) { return sqr(html0(v)); }
+  function html0(v) {
     if (Array.isArray(v)) return v.map(function (x) { return '<div class="bkli">' + (typeof x === 'string' ? (/<[a-z][^>]*>/i.test(x) ? x : esc(x)) : esc(sv(x))) + '</div>'; }).join('');
     v = String(v == null ? '' : v);
     if (/<[a-z][^>]*>/i.test(v)) return v.replace(/<script[\s\S]*?<\/script>/gi, '');

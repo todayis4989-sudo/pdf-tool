@@ -35,12 +35,23 @@
     }
   });
   var ro = null;
-  // 세로 화면: 강의는 아래, 카드는 위 / 가로 화면: 강의는 오른쪽, 카드는 왼쪽
+  // 세로 화면: 강의는 위, 카드는 그 아래 / 가로 화면: 강의는 오른쪽, 카드는 왼쪽
+  var LH = 0; // 세로 화면에서 위에 붙은 강의 창 높이
   function pad() {
-    var side = box && getComputedStyle(box).top === '0px';
-    document.body.style.paddingBottom = box && !side ? box.offsetHeight + 'px' : '';
+    var side = box && getComputedStyle(box).left !== '0px';
+    LH = box && !side ? box.offsetHeight : 0;
+    document.body.style.paddingTop = LH ? LH + 'px' : '';
+    document.documentElement.style.setProperty('--lh', LH + 'px');
     document.body.style.paddingRight = box && side ? box.offsetWidth + 'px' : '';
   }
+  // 카드 화면이 카드 위치로 옮겨 줄 때(듣기·이어보기·검색) 위의 강의 창만큼 덜 내려가게 해 카드가 가려지지 않게
+  var sTo = window.scrollTo;
+  window.scrollTo = function (a, b) {
+    if (!LH) return sTo.apply(window, arguments);
+    if (a && typeof a === 'object') { var o = {}; for (var k in a) o[k] = a[k]; if (typeof o.top === 'number' && o.top > 0) o.top = Math.max(0, o.top - LH); return sTo.call(window, o); }
+    if (typeof b === 'number' && b > 0) b = Math.max(0, b - LH);
+    return sTo.call(window, a, b);
+  };
   function closeLect() {
     if (!box) return false;
     if (curV && lastT > 0) savePos(curV, lastT);
@@ -67,8 +78,8 @@
     var orig = location.protocol + '//' + location.host;
     box = document.createElement('div');
     box.id = 'lbox';
-    box.innerHTML = '<div class="lhd"><b></b><button type="button" class="lyt">유튜브 앱</button><button type="button" class="lx" aria-label="강의 닫기">✕ 닫기</button></div>' +
-      '<div class="lvw"><iframe allow="autoplay; encrypted-media; picture-in-picture; fullscreen" allowfullscreen referrerpolicy="strict-origin-when-cross-origin"></iframe></div>';
+    box.innerHTML = '<div class="lvw"><iframe allow="autoplay; encrypted-media; picture-in-picture; fullscreen" allowfullscreen referrerpolicy="strict-origin-when-cross-origin"></iframe></div>' +
+      '<div class="lhd"><b></b><button type="button" class="lyt">유튜브 앱</button><button type="button" class="lx" aria-label="강의 닫기">✕ 닫기</button></div>';
     box.querySelector('b').textContent = '▶ ' + o.t + (st > (o.s || 0) ? ' · 이어서' : '');
     frm = box.querySelector('iframe');
     frm.src = 'https://www.youtube.com/embed/' + o.v + '?autoplay=1&playsinline=1&rel=0&enablejsapi=1&start=' + st + '&origin=' + encodeURIComponent(orig);
@@ -101,12 +112,13 @@
       '#lecv{color:#fff;background:#d4291f;border-color:#d4291f;font-weight:700;margin-left:6px}' +
       // 꼬북이 사진 자리: 책 지은이(전기는빠지직) 글자 배지. 꼬북이는 아래 「어플 made by」 글씨로만 남긴다
       '.mk img{display:none!important}' +
-      '#lbox{position:fixed;left:0;right:0;bottom:0;z-index:30;background:#0d0d0d;color:#eee;box-shadow:0 -4px 18px rgba(0,0,0,.35);padding-bottom:env(safe-area-inset-bottom,0px)}' +
+      '#lbox{position:fixed;left:0;right:0;top:0;z-index:30;background:#0d0d0d;color:#eee;box-shadow:0 4px 18px rgba(0,0,0,.35);padding-top:env(safe-area-inset-top,0px)}' +
+      '.bar,.tts{top:calc(var(--lh,0px) + env(safe-area-inset-top,0px))!important}' +
       '#lbox .lhd{display:flex;align-items:center;gap:6px;padding:5px 8px}#lbox .lhd b{flex:1;font-size:13px;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}' +
       '#lbox button{font:inherit;font-size:12.5px;font-weight:700;border-radius:8px;padding:5px 10px;cursor:pointer;border:1px solid #444;background:#222;color:#fff}' +
       '#lbox .lx{background:#fff;color:#111;border-color:#fff}' +
       '#lbox .lvw{position:relative;margin:0 auto;width:min(100vw,74.6vh);height:min(56.25vw,42vh);background:#000}#lbox iframe{position:absolute;inset:0;width:100%;height:100%;border:0}' +
-      '@media (orientation:landscape) and (max-height:600px){#lbox{left:auto;top:0;width:46vw;display:flex;flex-direction:column;justify-content:center;padding-bottom:0;box-shadow:-4px 0 18px rgba(0,0,0,.35)}#lbox .lvw{width:46vw;height:25.9vw}}' +
+      '@media (orientation:landscape) and (max-height:600px){#lbox{left:auto;top:0;bottom:0;width:46vw;display:flex;flex-direction:column;justify-content:center;padding-top:0;box-shadow:-4px 0 18px rgba(0,0,0,.35)}#lbox .lvw{width:46vw;height:25.9vw}}' +
       '.mk .jlogo span{display:block;margin:0;text-align:center;white-space:nowrap;letter-spacing:0;color:inherit;background:none;font-size:inherit;line-height:1.15}' +
       '.jlogo{box-sizing:border-box;width:118px;height:106px;margin-left:auto;border:4px solid currentColor;border-radius:24px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:1px;color:var(--fg);line-height:1.15;text-align:center;cursor:pointer}.jlogo:active{transform:scale(.97)}' +
       '.mk .jlogo .t1{font-size:21px;font-weight:800;letter-spacing:-.02em}.mk .jlogo .t2{font-size:11.5px;font-weight:700;color:var(--muted);margin-top:3px}' +

@@ -8,3 +8,4 @@ keystore.properties
 
 # 전기기사 단답 앱의 카드 파일(교재 내용)은 저장소에 넣지 않는다. APK 만들 때만 넣는다.
 elec/src/main/assets/card.html
+silgi/src/main/assets/card.html

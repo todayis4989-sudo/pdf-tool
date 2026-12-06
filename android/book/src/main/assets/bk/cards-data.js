@@ -39,7 +39,7 @@
         var o = K[k]; if (!o) { o = K[k] = { k: k, n: 0, num: 0, str: 0, arr: 0, unit: 0, len: 0, nums: {}, q: 0 }; keys.push(k); }
         var v = c[k]; if (v === null || v === undefined || v === '') return;
         o.n++;
-        if (typeof v === 'number') { o.num++; o.nums[v] = 1; }
+        if (typeof v === 'number' || (typeof v === 'string' && /^\d$/.test(v.trim()))) { o.num++; o.nums[+v] = 1; if (typeof v === 'string') o.sdig = (o.sdig || 0) + 1; }
         else if (Array.isArray(v)) { o.arr++; o.len += strip(sv(v)).length; }
         else if (typeof v === 'string') { o.str++; o.len += strip(v).length; if (UREX.test(v.trim().replace(/^u/, ''))) o.unit++; if (/[?？]\s*$|(은|는)\?$/.test(strip(v))) o.q++;  if (!/^[\w.:#-]{1,40}$/.test(v.trim())) o.word = (o.word || 0) + 1; }
       });
@@ -179,7 +179,7 @@
       if (m) { r = +m[1]; g = +m[2]; b = +m[3]; } else if (h) { var x = h[1]; if (x.length < 6) x = x.split('').map(function (q) { return q + q; }).join(''); r = parseInt(x.substr(0, 2), 16); g = parseInt(x.substr(2, 2), 16); b = parseInt(x.substr(4, 2), 16); } else return -1;
       var sat = Math.max(r, g, b) - Math.min(r, g, b); return sat > 60 ? 0.5 : (0.299 * r + 0.587 * g + 0.114 * b) / 255;
     };
-    var KEEP = /^(display|flex|flex-direction|flex-wrap|align-items|justify-content|gap|vertical-align|text-align|font-size|font-weight|font-style|font-family|line-height|letter-spacing|white-space|word-break|padding|padding-\w+|margin|margin-\w+|width|min-width|max-width|height|position|top|bottom|left|right|transform|border(-\w+)*|border-collapse|border-spacing|overflow(-x)?|list-style(-type)?|text-decoration|color|opacity)$/;
+    var KEEP = /^(display|flex|flex-direction|flex-wrap|align-items|justify-content|gap|vertical-align|text-align|font-size|font-weight|font-style|font-family|line-height|letter-spacing|white-space|word-break|padding|padding-\w+|margin|margin-\w+|width|min-width|max-width|height|position|top|bottom|left|right|transform|border(-\w+)*|border-collapse|border-spacing|overflow(-x)?|list-style(-type)?|text-decoration|color|opacity|fill|fill-opacity|stroke|stroke-width|stroke-dasharray|stroke-opacity|text-anchor|dominant-baseline|object-fit)$/;
     var out = [];
     all.forEach(function (r) {
       var sel = r.selectorText.split(',').map(function (x) { return x.trim(); }).filter(function (x) {
@@ -199,6 +199,7 @@
       });
       if (dec.length) out.push(sel.map(function (x) { return '.card .a ' + x + ',.card .q ' + x + ',.hi ' + x; }).join(',') + '{' + dec.join(';') + '}');
     });
+    var vk = Object.keys(vars); if (vk.length) out.unshift('.card .a svg,.hi svg{' + vk.map(function (k) { return k + ':' + rv(vars[k]); }).join(';') + '}');
     return out.join('\n');
   }
   window.BKconv = BKconv;
@@ -226,7 +227,7 @@
       var s = document.getElementById('bksub');
       if (s) s.textContent = B.error ? '카드를 읽지 못했습니다: ' + B.error : '웹 교재 암기카드 · ' + B.RANGE + ' · 카드 ' + B.D.length.toLocaleString() + '장';
       var st = document.createElement('style');
-      st.textContent = '.card .a table,.hi table{border-collapse:collapse;margin:6px 0;font-size:.95em;max-width:100%}.card .a th,.card .a td,.hi th,.hi td{border:1px solid var(--line);padding:3px 8px;text-align:center}\n' + (B.css || '') + '\n.bkli{padding:4px 0;border-bottom:1px dashed var(--line)}.bkli:last-child{border-bottom:0}.bkx{margin-top:8px;padding-top:6px;border-top:1px solid var(--line);color:var(--muted);font-size:.95em}';
+      st.textContent = 'html,body{max-width:100%;overflow-x:hidden}.card{min-width:0;max-width:100%}.card .a,.hi{max-width:100%;overflow-x:auto;overflow-y:hidden}.card .a img,.hi img{max-width:100%;height:auto}.card .a svg,.hi svg{max-width:100%;height:auto}html[data-theme="dark"] .card .a svg,html[data-theme="dark"] .hi svg,html[data-theme="dark"] .card .a img,html[data-theme="dark"] .hi img{filter:invert(.9) hue-rotate(180deg)}@media (prefers-color-scheme: dark){html:not([data-theme="light"]) .card .a svg,html:not([data-theme="light"]) .hi svg,html:not([data-theme="light"]) .card .a img,html:not([data-theme="light"]) .hi img{filter:invert(.9) hue-rotate(180deg)}}.card .a li>b:first-child,.card .a li>strong:first-child,.hi li>b:first-child,.hi li>strong:first-child{margin-right:.45em}' + '.card .a table,.hi table{border-collapse:collapse;margin:6px 0;font-size:.95em;max-width:100%}.card .a th,.card .a td,.hi th,.hi td{border:1px solid var(--line);padding:3px 8px;text-align:center}\n' + (B.css || '') + '\n.bkli{padding:4px 0;border-bottom:1px dashed var(--line)}.bkli:last-child{border-bottom:0}.bkx{margin-top:8px;padding-top:6px;border-top:1px solid var(--line);color:var(--muted);font-size:.95em}';
       document.head.appendChild(st);
       document.querySelectorAll('.rc[data-p="3"]').forEach(function (b) { if (B.PL && B.PL[3]) b.textContent = B.PL[3]; });
       if (!B.R || !B.PL || B.PL[1] === '카드') document.querySelectorAll('.rc').forEach(function (b) { if (b.dataset.p !== '1') b.hidden = true; else b.textContent = '전체'; });

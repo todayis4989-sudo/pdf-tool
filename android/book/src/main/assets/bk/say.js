@@ -171,7 +171,10 @@
       return ' 의 ' + u.replace(/[−-]/g, '마이너스 ') + ' 승 ';
     }
     if (BLOCK.test(tg)) { var b = inner().trim(); return b ? '\n' + b + '\n' : ''; }
-    if (tg === 'B' || tg === 'STRONG') { var bb = inner(); return has(n, / (h|sub|lab|tt|ttl|title) /) ? '\n' + bb + '\n' : bb; }
+    if (tg === 'B' || tg === 'STRONG') { var bb = inner(); if (has(n, / (h|sub|lab|tt|ttl|title) /)) return '\n' + bb + '\n';
+      var pv = n.previousSibling; while (pv && pv.nodeType === 3 && !pv.nodeValue.trim()) pv = pv.previousSibling;
+      var nx = n.nextSibling; if (!pv && n.parentNode && /^(LI|DT|P|DIV)$/.test(n.parentNode.tagName) && nx && nx.nodeType === 3 && /^[^\s.,:;)]/.test(nx.nodeValue) && !/[.,:;?]\s*$/.test(bb)) return bb + '. ';
+      return bb; }
     return inner();
   }
 

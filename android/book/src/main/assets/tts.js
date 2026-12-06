@@ -1,7 +1,7 @@
 /* 소방 웹교재 앱: 교재 화면마다 맨 앞에 넣는 스크립트.
  * 1) 브라우저 음성(speechSynthesis)을 안드로이드 음성으로 바꾼다. 브라우저처럼 차례로 쌓아 읽고, 끝날 때마다 알린다.
  * 2) 화면이 꺼져도 화면 스크립트가 읽기를 멈추지 않게 '화면 보임' 상태를 유지한다.
- * 3) 왼쪽 아래에 앱 메뉴(가져오기·지우기) 단추를 둔다.
+ * 3) 맨 위 고정줄에 검색·Claude 질문 칸을, 오른쪽 아래에 「여기서부터 듣기」 동그라미를 둔다.
  * 주의: <script> 안에 그대로 들어가므로 닫는 script 태그 글자를 쓰지 않는다. */
 (function () {
   'use strict';
@@ -94,9 +94,7 @@
   // 화면 가운데 위쪽에 걸린 절을 마지막 읽던 곳으로 남긴다
   function saveLast() {
     if (!/^\/ch\/\d+$/.test(location.pathname)) return;
-    var A = document.querySelectorAll('article.unit[id^="u"]'), y = innerHeight * 0.3, cur = null;
-    for (var i = 0; i < A.length; i++) { var r = A[i].getBoundingClientRect(); if (r.top <= y) cur = A[i]; else break; }
-    if (!cur && A.length) cur = A[0];
+    var cur = curArt();
     if (!cur) return;
     var h = cur.querySelector('h2,h3'), n = cur.id.slice(1);
     LS('bk:last', JSON.stringify({ p: location.pathname, id: cur.id, y: Math.round(scrollY), t: n + ' ' + norm(h ? h.textContent : '').replace(/^[\d\s-]+/, ''), at: Date.now() }));
@@ -128,14 +126,73 @@
     });
     return first;
   }
+  // 지금 화면 위쪽에 걸린 절
+  function curArt() {
+    var A = document.querySelectorAll('article.unit[id^="u"]'), y = innerHeight * 0.3, cur = null;
+    for (var i = 0; i < A.length; i++) { var r = A[i].getBoundingClientRect(); if (r.top <= y) cur = A[i]; else break; }
+    return cur || A[0] || null;
+  }
+  // 맨 위 고정줄에 넣는 줄: ⌂ · 입력칸 · 찾기 · Claude
+  function topRow() {
+    var bar = document.querySelector('.topbar');
+    var row = document.createElement('div');
+    row.className = 'bkrow';
+    row.innerHTML = '<a class="bkh" href="/start.html" title="홈">⌂</a><input class="bkq" type="search" enterkeyhint="search" autocomplete="off" placeholder="검색 · Claude 질문"><button type="button" class="bkf">찾기</button><button type="button" class="bkc">Claude</button>';
+    var inp = row.querySelector('.bkq');
+    function go(kind) {
+      var q = norm(inp.value);
+      if (!q) { inp.focus(); return; }
+      inp.blur();
+      var a = kind === 'ask' ? curArt() : null;
+      location.href = '/start.html#' + kind + '=' + encodeURIComponent(q) + (a ? '&cur=' + encodeURIComponent(a.id) : '');
+    }
+    row.querySelector('.bkf').onclick = function () { go('q'); };
+    row.querySelector('.bkc').onclick = function () { go('ask'); };
+    inp.addEventListener('keydown', function (e) { if (e.key === 'Enter') { e.preventDefault(); go('q'); } });
+    if (bar) {
+      bar.style.flexWrap = 'wrap';
+      bar.appendChild(row);
+    } else {
+      row.classList.add('bkfix');
+      document.body.appendChild(row);
+      document.body.style.paddingTop = '48px';
+    }
+  }
+  // 여기서부터 듣기: 화면에 걸린 절부터 이어 듣기(사이트의 「여기부터 이어 듣기」 단추를 대신 누름)
+  var playing = null;
+  function listenBtn() {
+    if (!document.querySelector('.tts-chain,.tts-play')) return;
+    var b = document.createElement('button');
+    b.type = 'button'; b.className = 'bkplay'; b.title = '여기서부터 듣기';
+    b.textContent = '▶';
+    b.onclick = function () {
+      if (synth.speaking) {
+        var st = playing && playing.querySelector('.tts-stop');
+        if (st) st.click(); else synth.cancel();
+        playing = null;
+      } else {
+        var a = curArt(), k = a && (a.querySelector('.tts-chain') || a.querySelector('.tts-play'));
+        if (k) { playing = a; k.click(); }
+      }
+      setTimeout(paint, 300);
+    };
+    function paint() { var on = synth.speaking; b.textContent = on ? '■' : '▶'; b.classList.toggle('on', on); }
+    setInterval(paint, 700);
+    document.body.appendChild(b);
+  }
   addEventListener('DOMContentLoaded', function () {
-    var a = document.createElement('a');
-    a.href = '/start.html'; a.textContent = '⌂ 홈 · 검색';
-    a.style.cssText = 'position:fixed;left:8px;bottom:8px;z-index:2147483646;background:#f5a623;color:#000;padding:6px 10px;border-radius:16px;font:13px sans-serif;text-decoration:none;opacity:.88';
-    document.body.appendChild(a);
     var css = document.createElement('style');
-    css.textContent = 'mark.bkhl{background:#f5a623;color:#0b1220;border-radius:2px;padding:0 1px}';
+    css.textContent = 'mark.bkhl{background:#f5a623;color:#0b1220;border-radius:2px;padding:0 1px}'
+      + '.bkrow{flex:1 0 100%;display:flex;gap:5px;align-items:center;padding:6px 0 2px;box-sizing:border-box;font:14px sans-serif}'
+      + '.bkrow.bkfix{position:fixed;top:0;left:0;right:0;z-index:2147483645;background:#0b1220;padding:6px 8px;border-bottom:1px solid #2a3a5a}'
+      + '.bkrow .bkq{flex:1;min-width:0;padding:7px 10px;border-radius:10px;border:1px solid #3a4f7a;background:#111a2e;color:#e6edf7;font:inherit}'
+      + '.bkrow button,.bkrow .bkh{flex:none;padding:7px 10px;border-radius:10px;border:1px solid #3a4f7a;background:#1b2a4a;color:#e6edf7;font:inherit;font-weight:700;text-decoration:none;line-height:1.2}'
+      + '.bkrow .bkf{background:#8ab4f8;color:#0b1220;border-color:#8ab4f8}.bkrow .bkc{background:#f5a623;color:#0b1220;border-color:#f5a623}'
+      + '.bkplay{position:fixed;right:14px;bottom:18px;z-index:2147483646;width:56px;height:56px;border-radius:50%;border:none;background:#8ab4f8;color:#0b1220;font:22px sans-serif;box-shadow:0 3px 10px rgba(0,0,0,.5);opacity:.92}'
+      + '.bkplay.on{background:#f5a623}';
     document.head.appendChild(css);
+    topRow();
+    listenBtn();
     setTimeout(function () {
       // 이어서 보기: 남겨 둔 화면 위치로
       var gy = SS('bk:goY');

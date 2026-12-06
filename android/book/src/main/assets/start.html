@@ -5,6 +5,7 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>소방 웹교재</title>
 <style>
+[hidden]{display:none!important}
 body{margin:0;background:#0b1220;color:#e6edf7;font:15px/1.6 system-ui,sans-serif}
 main{max-width:620px;margin:0 auto;padding:14px 14px 70px}
 h1{font-size:19px;margin:4px 0 10px}h2{font-size:16px;margin:24px 0 6px;color:#f5a623}
@@ -23,12 +24,18 @@ mark{background:#f5a623;color:#0b1220;border-radius:2px}
 ol{padding-left:20px}li{margin:6px 0}code{background:#111a2e;padding:1px 4px;border-radius:4px}
 .note{color:#9fb0cc;font-size:13px}.msg{min-height:20px;color:#f5a623;font-weight:700;margin:4px 0}
 .del{background:none;border:1px solid #6b2a2a;color:#f28b82}
+.top{display:flex;gap:12px;align-items:flex-start;margin:4px 0 12px}.top h1{flex:1;margin:4px 0 0}.top h1 small{display:block;font-size:12px;font-weight:400;color:#9fb0cc;margin-top:6px}
+.mk{flex:none;width:118px}
+.mk button{display:block;width:118px;height:106px;padding:0;border-radius:12px;border:1px solid #2a3a5a;background:#111a2e center/cover no-repeat;color:#9fb0cc;font:11px/1.4 sans-serif;cursor:pointer}
+.mk span{display:block;margin-top:5px;text-align:right;font-size:9.6px;line-height:1.3;color:#9fb0cc;letter-spacing:.02em;white-space:nowrap}.mk b{color:#e6edf7;font-weight:700}
+.mk-foot{text-align:center;font-size:11.5px;color:#9fb0cc;margin:28px 0 0;letter-spacing:.04em}.mk-foot b{color:#e6edf7}
 details{margin-top:18px}summary{color:#f5a623;font-weight:700;padding:6px 0}
 </style>
 </head>
 <body>
 <main>
-  <h1>정리된 소방기술사 · 웹 교재</h1>
+  <div class="top"><h1>정리된 소방기술사<small>웹 교재 · 소방기술사 박내석 저</small></h1>
+    <div class="mk"><button id="me" type="button" title="그림 넣기·바꾸기">눌러서<br>그림 넣기<br>(카드 파일·사진)</button><span>made for <b>꼬북이물대포<sup>TM</sup></b></span></div></div>
   <div id="have" hidden>
     <div class="sq"><input id="hq" type="search" placeholder="교재·암기카드 검색" enterkeyhint="search" autocomplete="off"><button class="btn pri" id="hgo" type="button">찾기</button></div>
     <div class="sq"><textarea id="aq" rows="1" placeholder="Claude에게 질문" enterkeyhint="send"></textarea><button class="btn" id="ago" type="button">Claude 열기</button></div>
@@ -54,11 +61,14 @@ details{margin-top:18px}summary{color:#f5a623;font-weight:700;padding:6px 0}
     <h2>듣기</h2>
     <p class="note">교재의 「설명 듣기」「이 장 이어 듣기」는 휴대폰의 한국어 음성으로 읽습니다. 화면을 꺼도 이어서 읽고, 알림에서 멈출 수 있습니다.</p>
     <button class="btn" id="vs" type="button">음성 설정 열기</button>
+    <button class="btn" id="cs" type="button">카드 구조 보기 (화면 사진을 Claude 에게)</button>
+    <pre id="cso" style="white-space:pre-wrap;font-size:11px;color:#c9d6ee;background:#111a2e;padding:8px;border-radius:8px" hidden></pre>
     <h2>알아 둘 것</h2>
     <p class="note">본인 계정으로 받은 교재를 이 휴대폰에서만 보는 개인 보관용입니다. 파일을 다른 사람에게 보내지 마세요. 댓글·의견 보내기·서버 진도 기록은 이 앱에서 쓸 수 없습니다(암기 표시는 휴대폰에 저장).</p>
     <button class="btn del" id="del" type="button" hidden>교재 지우기</button>
     <p class="note" id="ver"></p>
   </details>
+  <p class="mk-foot">— made for <b>꼬북이물대포<sup>TM</sup></b> —</p>
 </main>
 <script>
 const A=window.App,$=id=>document.getElementById(id);
@@ -139,17 +149,18 @@ $('hq').addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();$(
 $('hq').addEventListener('focus',()=>{if(info.has)build()},{once:true});
 
 // ── Claude 질문: 질문 낱말이 많이 든 교재 절을 찾아 그 글을 함께 보낸다 ──
-async function ask(){const q=norm($('aq').value);if(!q)return;
+async function ask(cur){const q=norm($('aq').value);if(!q)return;cur=typeof cur==='string'?cur:'';
   const X=await build(),W=words(q).filter(w=>w.length>=2).map(w=>w.toLowerCase().replace(/[?？.,!]+$/,''));
   const sc=o=>W.reduce((s,w)=>s+(o.nh.includes(w)?3:0)+(o.ns.includes(w)?1:0),0);
-  const top=X.filter(o=>o.k==='s').map(o=>({o,s:sc(o)})).filter(x=>x.s>0).sort((a,b)=>b.s-a.s).slice(0,3).map(x=>x.o);
+  const top=X.filter(o=>o.k==='s').map(o=>({o,s:sc(o)})).filter(x=>x.s>0).sort((a,b)=>b.s-a.s).map(x=>x.o);
+  const co=cur&&X.find(o=>o.k==='s'&&o.id===cur);if(co){const i=top.indexOf(co);if(i>=0)top.splice(i,1);top.unshift(co)}top.length=Math.min(top.length,3);
   const ref=top.map(o=>'■ '+o.n+' '+o.h+' ('+o.c+')\n'+o.t.slice(0,900)).join('\n\n');
   const p=['[소방 웹교재 앱에서 보낸 질문]','질문: '+q,'',top.length?'참고: 『정리된 소방기술사』(박내석) 웹 교재에서 질문 낱말이 많이 든 절의 글입니다.\n\n'+ref:'(교재에서 관련 절을 찾지 못함)','','위 교재 글을 근거로 답해 주세요. 교재에 없는 내용은 근거(법령·NFPC/NFTC·KS·NFPA 등 1차 자료)를 밝혀 구분해 주세요.'].join('\n');
   const ok=A.copyText(p);location.href='https://claude.ai/new?q='+encodeURIComponent(p);
   $('hr').innerHTML='<p class="hn">Claude 에 보낸 참고 절</p>'+(top.length?top.map(o=>'<button class="hi" data-j="'+esc(o.p+'#'+o.id)+'"><span class="k">교재</span><b>'+esc(o.n)+'</b>'+esc(o.h)+'<i>'+esc(o.c)+'</i></button>').join(''):'<p class="note">관련 절을 찾지 못해 질문만 보냈습니다.</p>');
   msg('Claude 새 대화를 열었습니다'+(ok?'. 입력칸이 비어 있으면 길게 눌러 붙여넣기 하세요(질문을 복사해 둠).':'.'));$('aq').value='';$('aq').blur()}
 $('hr').addEventListener('click',e=>{const b=e.target.closest('.hi[data-j]');if(b)location.href=b.dataset.j});
-$('ago').onclick=ask;
+$('ago').onclick=()=>ask();
 $('aq').addEventListener('keydown',e=>{if(e.key==='Enter'&&!e.shiftKey){e.preventDefault();ask()}});
 $('aq').addEventListener('input',()=>{const a=$('aq');a.style.height='auto';a.style.height=Math.min(a.scrollHeight,140)+'px'});
 
@@ -157,9 +168,30 @@ $('aq').addEventListener('input',()=>{const a=$('aq');a.style.height='auto';a.st
 $('cp').onclick=()=>{msg(A.copyExport()?'복사했습니다. 크롬 북마크 URL 칸에 붙여 넣으세요.':'복사하지 못했습니다.')};
 $('imp').onclick=()=>A.importBook();
 $('vs').onclick=()=>A.voiceSettings();
+// 카드 데이터의 칸 구조만 짧게 보여 준다(앱 카드 화면을 만들 때 씀)
+$('cs').onclick=async()=>{const o=$('cso');o.hidden=false;o.textContent='읽는 중…';
+  try{const t=await (await fetch('/cards')).text(),i=t.indexOf('{"cards":');let D=null;
+    if(i>=0)try{D=JSON.parse(chunkAt(t,i))}catch(e){}
+    const sh=v=>v===null?'null':Array.isArray(v)?'['+v.length+'] '+sh(v[0]):typeof v==='object'?'{'+Object.keys(v).slice(0,12).join(',')+'}':typeof v==='string'?JSON.stringify(v.replace(/<[^>]*>/g,'¶').slice(0,28)):String(v);
+    const out=[];if(!D){out.push('데이터 못 찾음. 앞부분:',t.slice(Math.max(0,t.indexOf('cards')-80),t.indexOf('cards')+200))}
+    else{out.push('최상위: '+Object.keys(D).join(', '),'카드 수: '+(D.cards||[]).length);
+      for(const k of Object.keys(D)){if(k==='cards')continue;const v=D[k];out.push(k+': '+sh(v))}
+      (D.cards||[]).slice(0,2).forEach((c,n)=>{out.push('── 카드 '+(n+1));const E=Array.isArray(c)?c.map((v,j)=>[j,v]):Object.entries(c);E.forEach(([k,v])=>out.push(' '+k+': '+sh(v)))})}
+    out.push('── 화면 id: '+[...new Set((t.match(/id="[^"]+"/g)||[]).map(x=>x.slice(4,-1)))].slice(0,60).join(' '));
+    o.textContent=out.join('\n')}catch(e){o.textContent='오류: '+e}};
 $('del').onclick=()=>{if(confirm('가져온 교재를 지울까요?\n(암기 표시 기록은 남습니다)')){A.deleteBook();IX=null;building=null;$('hr').innerHTML='';render();msg('지웠습니다.')}};
 window.app={busy:t=>msg(t),done(ok,n){IX=null;building=null;render();msg(ok?'가져왔습니다('+n+'개 파일).':'교재 파일이 아니거나 읽지 못했습니다. 「교재저장」으로 받은 fpe-book.fpe 파일을 고르세요.')}};
+// ── 꼬북이물대포 사진 ──
+function photo(){const u='/me.img?t='+Date.now(),i=new Image();i.onload=()=>{$('me').style.backgroundImage='url("'+u+'")';$('me').textContent=''};i.src=u}
+$('me').onclick=()=>A.pickPhoto&&A.pickPhoto();
+window.app.photo=ok=>{if(ok)photo();else msg('그림을 넣지 못했습니다. 사진이나 통합카드용 카드 파일(.html)을 고르세요.')};
+photo();
 render();
+// 교재 화면 맨 위 줄에서 온 검색·질문: #q=… / #ask=…&cur=절id
+(function(){const h=location.hash;if(!/^#(q|ask)=/.test(h)||!info.has)return;
+  const P=new URLSearchParams(h.slice(1));history.replaceState(null,'','/start.html');
+  if(P.has('q')){const q=P.get('q');$('hq').value=q;search(q)}
+  else{$('aq').value=P.get('ask');ask(P.get('cur')||'')}})();
 // 뒤로 와서 다시 열렸을 때: 검색어·더 보기·위치 그대로
 addEventListener('pageshow',()=>{drawCont();const s=history.state;if(s&&s.q&&info.has){$('hq').value=s.q;search(s.q,true).then(()=>scrollTo(0,s.y||0))}});
 </script>

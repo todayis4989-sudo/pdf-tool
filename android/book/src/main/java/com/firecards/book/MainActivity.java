@@ -52,7 +52,7 @@ import java.util.regex.Pattern;
 public class MainActivity extends Activity implements SpeakService.Listener {
     static final String HOST = "appassets.androidplatform.net";
     static final String BASE = "https://" + HOST;
-    private static final int REQ_IMPORT = 201;
+    private static final int REQ_IMPORT = 201, REQ_PHOTO = 202;
     private static final Pattern HEAD = Pattern.compile("<head(\\s[^>]*)?>", Pattern.CASE_INSENSITIVE);
 
     private FrameLayout root;
@@ -147,6 +147,11 @@ public class MainActivity extends Activity implements SpeakService.Listener {
         if (path == null) path = "/";
         try {
             if (path.equals("/start.html")) return resp("text/html", getAssets().open("start.html"));
+            if (path.equals("/me.img")) {
+                File me = new File(getFilesDir(), "me.img");
+                if (!me.isFile()) return notFound();
+                return resp("image/jpeg", new FileInputStream(me));
+            }
             if (path.startsWith("/api/")) {
                 WebResourceResponse r = new WebResourceResponse("application/json", "utf-8", new ByteArrayInputStream("{}".getBytes(StandardCharsets.UTF_8)));
                 r.setStatusCodeAndReasonPhrase(404, "Not Found");
@@ -284,6 +289,19 @@ public class MainActivity extends Activity implements SpeakService.Listener {
             });
         }
 
+        /** 첫 화면 동그라미 사진 고르기 */
+        @JavascriptInterface
+        public void pickPhoto() {
+            runOnUiThread(() -> {
+                Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*").putExtra(Intent.EXTRA_MIME_TYPES, new String[]{"image/*", "text/html", "application/octet-stream"});
+                try {
+                    startActivityForResult(i, REQ_PHOTO);
+                } catch (ActivityNotFoundException e) {
+                    toast("사진 선택 창을 열 수 없습니다.");
+                }
+            });
+        }
+
         @JavascriptInterface
         public boolean copyText(String t) {
             try {
@@ -326,6 +344,53 @@ public class MainActivity extends Activity implements SpeakService.Listener {
     @Override
     protected void onActivityResult(int req, int res, Intent data) {
         super.onActivityResult(req, res, data);
+        if (req == REQ_PHOTO && res == RESULT_OK && data != null && data.getData() != null) {
+            final Uri pu = data.getData();
+            io.execute(() -> {
+                File tmp = new File(getFilesDir(), "me.tmp"), me = new File(getFilesDir(), "me.img");
+                boolean ok = false;
+                try (InputStream in = getContentResolver().openInputStream(pu); OutputStream out = new FileOutputStream(tmp)) {
+                    if (in != null) {
+                        byte[] buf = new byte[65536];
+                        int r;
+                        long tot = 0;
+                        while ((r = in.read(buf)) > 0 && (tot += r) < 30_000_000) out.write(buf, 0, r);
+                        out.flush();
+                        ok = tot > 0 && tot < 30_000_000;
+                    }
+                } catch (IOException | RuntimeException ignored) {
+                }
+                // 카드 파일(html)을 고르면 그 안의 꼬북이 그림(made by 표시)만 꺼낸다
+                if (ok) {
+                    byte[] b = new byte[1 << 20];
+                    int n = 0, r;
+                    try (InputStream in = new FileInputStream(tmp)) {
+                        while (n < b.length && (r = in.read(b, n, b.length - n)) > 0) n += r;
+                    } catch (IOException e) {
+                        n = 0;
+                    }
+                    String head = new String(b, 0, Math.min(n, 2048), StandardCharsets.ISO_8859_1).toLowerCase(java.util.Locale.ROOT);
+                    if (head.contains("<html") || head.contains("<!doctype")) {
+                        java.util.regex.Matcher m = java.util.regex.Pattern.compile(
+                                "<div class=\"mk\"><img src=\"data:image/(jpeg|png|webp);base64,([A-Za-z0-9+/=]+)\"")
+                                .matcher(new String(b, 0, n, StandardCharsets.ISO_8859_1));
+                        ok = false;
+                        if (m.find()) {
+                            try (OutputStream o = new FileOutputStream(tmp)) {
+                                o.write(android.util.Base64.decode(m.group(2), android.util.Base64.DEFAULT));
+                                ok = true;
+                            } catch (IOException | IllegalArgumentException ignored) {
+                            }
+                        }
+                    }
+                }
+                ok = ok && tmp.renameTo(me);
+                //noinspection ResultOfMethodCallIgnored
+                tmp.delete();
+                js("window.app&&app.photo(" + ok + ")");
+            });
+            return;
+        }
         if (req != REQ_IMPORT || res != RESULT_OK || data == null || data.getData() == null) return;
         final Uri u = data.getData();
         js("window.app&&app.busy('가져오는 중…')");

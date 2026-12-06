@@ -79,14 +79,23 @@
     box = document.createElement('div');
     box.id = 'lbox';
     box.innerHTML = '<div class="lvw"><iframe allow="autoplay; encrypted-media; picture-in-picture; fullscreen" allowfullscreen referrerpolicy="strict-origin-when-cross-origin"></iframe></div>' +
-      '<div class="lhd"><b></b><button type="button" class="lyt">유튜브 앱</button><button type="button" class="lx" aria-label="강의 닫기">✕ 닫기</button></div>';
-    box.querySelector('b').textContent = '▶ ' + o.t + (st > (o.s || 0) ? ' · 이어서' : '');
+      '<div class="lhd"><b></b><button type="button" class="lsk" data-d="-10" aria-label="10초 뒤로">←10s</button><button type="button" class="lsk" data-d="10" aria-label="10초 앞으로">10s→</button><button type="button" class="lyt">유튜브 앱</button><button type="button" class="lx" aria-label="강의 닫기">✕ 닫기</button></div>';
+    box.querySelector('b').textContent = o.t.replace(/ 강의$/, '') + (st > (o.s || 0) ? ' · 이어서' : '');
     frm = box.querySelector('iframe');
     frm.src = 'https://www.youtube.com/embed/' + o.v + '?autoplay=1&playsinline=1&rel=0&enablejsapi=1&start=' + st + '&origin=' + encodeURIComponent(orig);
     frm.addEventListener('load', function () {
       try { frm.contentWindow.postMessage(JSON.stringify({ event: 'listening', id: 1, channel: 'widget' }), '*'); } catch (e) {}
     });
     box.querySelector('.lx').onclick = closeLect;
+    // 10초 앞뒤로: 플레이어가 알려 준 지금 위치에서 옮긴다(유튜브 퍼가기 플레이어 명령)
+    [].forEach.call(box.querySelectorAll('.lsk'), function (k) {
+      k.onclick = function () {
+        if (!frm) return;
+        var t = Math.max(0, lastT + (+k.dataset.d));
+        lastT = t;
+        try { frm.contentWindow.postMessage(JSON.stringify({ event: 'command', func: 'seekTo', args: [t, true], id: 1, channel: 'widget' }), '*'); } catch (e) {}
+      };
+    });
     box.querySelector('.lyt').onclick = function () { var t = Math.floor(lastT); closeLect(); ext('https://www.youtube.com/watch?v=' + o.v + (t ? '&t=' + t + 's' : '')); };
     document.body.appendChild(box);
     pad();
@@ -115,7 +124,7 @@
       '#lbox{position:fixed;left:0;right:0;top:0;z-index:30;background:#0d0d0d;color:#eee;box-shadow:0 4px 18px rgba(0,0,0,.35);padding-top:env(safe-area-inset-top,0px)}' +
       '.bar,.tts{top:calc(var(--lh,0px) + env(safe-area-inset-top,0px))!important}' +
       '#lbox .lhd{display:flex;align-items:center;gap:6px;padding:5px 8px}#lbox .lhd b{flex:1;font-size:13px;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}' +
-      '#lbox button{font:inherit;font-size:12.5px;font-weight:700;border-radius:8px;padding:5px 10px;cursor:pointer;border:1px solid #444;background:#222;color:#fff}' +
+      '#lbox button{flex:none;font:inherit;font-size:12.5px;font-weight:700;border-radius:8px;padding:5px 9px;cursor:pointer;border:1px solid #444;background:#222;color:#fff}' +
       '#lbox .lx{background:#fff;color:#111;border-color:#fff}' +
       '#lbox .lvw{position:relative;margin:0 auto;width:min(100vw,74.6vh);height:min(56.25vw,42vh);background:#000}#lbox iframe{position:absolute;inset:0;width:100%;height:100%;border:0}' +
       '@media (orientation:landscape) and (max-height:600px){#lbox{left:auto;top:0;bottom:0;width:46vw;display:flex;flex-direction:column;justify-content:center;padding-top:0;box-shadow:-4px 0 18px rgba(0,0,0,.35)}#lbox .lvw{width:46vw;height:25.9vw}}' +

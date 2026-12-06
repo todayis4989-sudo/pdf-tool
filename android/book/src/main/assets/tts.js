@@ -2,7 +2,7 @@
  * 1) 브라우저 음성(speechSynthesis)을 안드로이드 음성으로 바꾼다. 브라우저처럼 차례로 쌓아 읽고, 끝날 때마다 알린다.
  * 2) 화면이 꺼져도 화면 스크립트가 읽기를 멈추지 않게 '화면 보임' 상태를 유지한다.
  * 3) 맨 위 고정줄에 검색·Claude 질문 칸, 교재 본문에 대본 문단별 ▶(그 문단부터 듣기)를 둔다.
- * 4) 암기카드 연습하기: 눌러서 뒤집기·접기, 검색한 카드만 연습, ◀ 이전 카드.
+ * 4) 암기카드 연습하기: 눌러서 뒤집기·접기, 검색한 카드만 연습, ◀ 이전·다음 ▶, 🔊 질문·답 읽기, 외움 체크.
  * 주의: <script> 안에 그대로 들어가므로 닫는 script 태그 글자를 쓰지 않는다. */
 (function () {
   'use strict';
@@ -304,10 +304,10 @@
     }
     // 검색 줄·이전 단추
     var bar = document.createElement('div'); bar.className = 'bkpbar';
-    bar.innerHTML = '<button type="button" class="bkpv">◀ 이전 카드</button><span class="bkpn"></span><button type="button" class="bkpx" hidden>지금 카드로 ▶</button>';
+    bar.innerHTML = '<span class="bkpn"></span>';
     S.parentNode.insertBefore(bar, S);
     var sb = document.createElement('div'); sb.className = 'bkps';
-    sb.innerHTML = '<input type="search" class="bkpq" enterkeyhint="search" autocomplete="off" placeholder="카드 검색 (예: 연소범위) — 그 카드만 연습"><button type="button" class="bkpgo">거르기</button><button type="button" class="bkpclr">모두</button>';
+    sb.innerHTML = '<input type="search" class="bkpq" enterkeyhint="search" autocomplete="off" placeholder="카드 검색 (예: 연소범위)"><button type="button" class="bkpgo">거르기</button><button type="button" class="bkpclr">모두</button>';
     var tools = V.querySelector('.tools') || V;
     tools.appendChild(sb);
     var qi = sb.querySelector('.bkpq'); qi.value = pq;
@@ -372,27 +372,78 @@
       if (a && !S.querySelector('.bkhint')) { var h = document.createElement('div'); h.className = 'bkhint'; h.textContent = '▼ 눌러서 답 보기'; a.parentNode.insertBefore(h, a); }
     }
     function fold(on) { S.classList.toggle('bkfold', on); }
+    // 사이트 단추(뒷면 보기·건너뛰기·암기함·아직)는 숨기고, 그 자리에 ◀ 이전 카드 · 다음 카드 ▶,
+    // 답 아래 오른쪽에 🔊 질문 · 🔊 답 · 외움 체크
+    var SITE = /^(뒷면|건너뛰기|암기함|외웠|아직)/;
+    function el(tag, cls, html) { var e = document.createElement(tag); e.className = cls; if (html) e.innerHTML = html; return e; }
+    function decorate(isPrev) {
+      var old = S.querySelectorAll('.bktool,.bknav'); for (var i = 0; i < old.length; i++) old[i].remove();
+      var L = S.querySelectorAll('button'), first = null;
+      for (var j = 0; j < L.length; j++) if (SITE.test(norm(L[j].textContent))) { L[j].classList.add('bkhid'); if (!first && L[j].offsetParent) first = L[j]; }
+      if (!first) for (j = 0; j < L.length; j++) if (L[j].classList.contains('bkhid')) { first = L[j]; break; }
+      var box = first ? first.parentNode : S, back = !!S.querySelector('.bkans');
+      var tool = el('div', 'bktool', '<button type="button" class="bksay" data-w="q">🔊 질문</button>' + (back ? '<button type="button" class="bksay" data-w="a">🔊 답</button>' : '') + (back && !isPrev ? '<button type="button" class="bkmk">외움 체크</button>' : ''));
+      var nav = el('div', 'bknav', '<button type="button" class="bkgp"' + ((isPrev ? prev > 0 : hist.length) ? '' : ' disabled') + '>◀ 이전 카드</button><button type="button" class="bkgn">' + (isPrev && prev === hist.length - 1 ? '지금 카드로 ▶' : '다음 카드 ▶') + '</button>');
+      if (box === S) { S.appendChild(tool); S.appendChild(nav); }
+      else { box.parentNode.insertBefore(tool, box); box.appendChild(nav); }
+    }
+    // 읽기: 질문·답 (앱 음성)
+    function sayText(w) {
+      var i = prev >= 0 ? hist[prev].i : cur.i;
+      if (B && i < 0 && prev < 0) i = cur.i = which();
+      if (B && i >= 0) return B.SAY[i][w === 'q' ? 0 : 1];
+      var A = S.querySelectorAll('.bkans'), t = '';
+      var tx = function (e) { var o = [], tw = document.createTreeWalker(e, NodeFilter.SHOW_TEXT); while (tw.nextNode()) o.push(tw.currentNode.nodeValue); return o.join(' '); };
+      if (w === 'a') { for (var k = 0; k < A.length; k++) t += ' ' + tx(A[k]); return norm(t.replace(/교재\s*[\d-]+.*?↗?/g, ' ')); }
+      var c = S.cloneNode(true), R = c.querySelectorAll('.bkans,.bkhint,button,.bktool,.bknav'); for (var r = 0; r < R.length; r++) R[r].remove();
+      return norm(c.textContent).replace(/답을 떠올려.*$/, '');
+    }
+    var sayW = '';
+    function say(w) {
+      var ss = window.speechSynthesis; if (!ss) return;
+      if (sayW === w && ss.speaking) { ss.cancel(); sayW = ''; return; }
+      ss.cancel(); sayW = w;
+      var u = new SpeechSynthesisUtterance(sayText(w).replace(/[①-⑩]/g, ' ').replace(/[·•▶▼↗]/g, ' ')); u.lang = 'ko-KR';
+      u.onend = function () { if (sayW === w) sayW = ''; };
+      ss.speak(u);
+    }
+    function goPrev() { var k = prev < 0 ? hist.length - 1 : prev - 1; if (k >= 0) show(k); }
+    function goNext() {
+      if (window.speechSynthesis) window.speechSynthesis.cancel();
+      if (prev >= 0) { if (prev < hist.length - 1) show(prev + 1); else back(); return; }
+      var b = btn(/^건너뛰기/) || btn(/^아직/); if (b) b.click();
+    }
+    function mark() { var b = btn(/^암기함|^외웠/); if (b) b.click(); }
     // 사이트가 카드를 다시 그릴 때마다
     function onRender() {
       if (mine) return;
-      if (prev >= 0) { prev = -1; frag = null; bar.querySelector('.bkpx').hidden = true; } // 사이트가 새로 그렸으면 이전 보기 끝
+      if (prev >= 0) { prev = -1; frag = null; } // 사이트가 새로 그렸으면 이전 보기 끝
       if (isFront()) {
         var i = which(), key = i >= 0 ? 'i' + i : ns(S.textContent);
-        if (key !== cur.key) { if (cur.snap) { hist.push(cur); if (hist.length > 60) hist.shift(); } cur = { key: key, snap: '', i: i }; }
-        front = frontTexts(); fold(false);
+        if (key !== cur.key) { if (cur.snap) { hist.push(cur); if (hist.length > 60) hist.shift(); } cur = { key: key, snap: '', i: i }; if (window.speechSynthesis) window.speechSynthesis.cancel(); }
+        front = frontTexts();
+        mine = true; fold(false); decorate(false); quiet();
         cur.snap = S.innerHTML;
         check();
       } else if (isBack()) {
-        mine = true; if (!S.querySelector('.bkans')) markAns(front); fold(false); quiet();
+        mine = true; if (!S.querySelector('.bkans')) markAns(front); fold(false); decorate(false); quiet();
         cur.snap = S.innerHTML;
       }
-      bar.querySelector('.bkpv').disabled = !hist.length;
     }
     var mt = 0;
     mo = new MutationObserver(function (R) { if (mine || R.every(function (r) { return r.type === 'attributes' && r.target === S; })) return; clearTimeout(mt); mt = setTimeout(onRender, 0); });
     mo.observe(S, { childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: ['class', 'style', 'hidden'] });
-    // 화면 누르기: 앞면 → 뒷면, 뒷면 → 답 접기/펼치기
+    // 화면 누르기: 앞면 → 뒷면, 뒷면 → 답 접기/펼치기. 우리 단추는 여기서 처리
     S.addEventListener('click', function (e) {
+      var ob = e.target.closest('.bktool button,.bknav button');
+      if (ob) {
+        e.stopPropagation();
+        if (ob.classList.contains('bksay')) say(ob.getAttribute('data-w'));
+        else if (ob.classList.contains('bkmk')) mark();
+        else if (ob.classList.contains('bkgp')) goPrev();
+        else if (ob.classList.contains('bkgn')) goNext();
+        return;
+      }
       if (e.target.closest('button,a,input,select,label,summary,textarea')) return;
       var sel = getSelection && getSelection(); if (sel && String(sel).length) return;
       if (prev < 0 && isFront()) { var b = btn(/^뒷면/); if (b) b.click(); return; }
@@ -404,33 +455,30 @@
       if (prev < 0) { frag = document.createDocumentFragment(); while (S.firstChild) frag.appendChild(S.firstChild); }
       prev = k; var h = hist[k];
       S.innerHTML = h.snap;
-      var L = S.querySelectorAll('button'); for (var i = 0; i < L.length; i++) L[i].style.display = 'none';
       var tip = S.querySelector('.bkhint');
       if (!S.querySelector('.bkans') && B && h.i >= 0) {
-        var d = document.createElement('div'); d.className = 'bkans bkpa'; d.innerHTML = B.D[h.i][4] + '<div class="bkpl">' + B.link(B.D[h.i][0]) + '</div>'; S.appendChild(d);
+        var d = el('div', 'bkans bkpa', B.D[h.i][4] + '<div class="bkpl">' + B.link(B.D[h.i][0]) + '</div>');
+        var t0 = S.querySelector('.bktool'); if (t0) t0.parentNode.insertBefore(d, t0); else S.appendChild(d);
       }
-      if (!tip && S.querySelector('.bkans')) { var t = document.createElement('div'); t.className = 'bkhint'; t.textContent = '▼ 눌러서 답 보기'; var a = S.querySelector('.bkans'); a.parentNode.insertBefore(t, a); }
+      if (!tip && S.querySelector('.bkans')) { var a = S.querySelector('.bkans'); a.parentNode.insertBefore(el('div', 'bkhint', '▼ 눌러서 답 보기'), a); }
       var hint = S.querySelectorAll('*'); for (var j = 0; j < hint.length; j++) if (/^답을 떠올려/.test(norm(hint[j].textContent)) && !hint[j].children.length) hint[j].style.display = 'none';
       fold(true); S.style.visibility = '';
+      decorate(true);
       quiet();
-      bar.querySelector('.bkpx').hidden = false;
-      bar.querySelector('.bkpv').disabled = k === 0;
       count('이전 카드 ' + (hist.length - k) + '장 전 — 눌러서 답 보기');
       S.scrollIntoView({ block: 'nearest' });
     }
     function back() {
       if (prev < 0) return;
-      mine = true; S.innerHTML = ''; if (frag) S.appendChild(frag); frag = null; prev = -1; fold(false); quiet();
-      bar.querySelector('.bkpx').hidden = true; bar.querySelector('.bkpv').disabled = !hist.length; count();
+      mine = true; S.innerHTML = ''; if (frag) S.appendChild(frag); frag = null; prev = -1; fold(false); decorate(false); quiet();
+      count();
     }
-    bar.querySelector('.bkpv').onclick = function () { var k = prev < 0 ? hist.length - 1 : prev - 1; if (k >= 0) show(k); };
-    bar.querySelector('.bkpx').onclick = function () { if (prev < hist.length - 1) show(prev + 1); else back(); };
     // 이전 보기 중에는 사이트 단축키(스페이스·1·2)를 막고, ←·→ 로 이전·다음
     addEventListener('keydown', function (e) {
       if (!V.offsetParent || /INPUT|TEXTAREA|SELECT/.test((e.target.tagName || ''))) return;
-      if (e.key === 'ArrowLeft') { e.preventDefault(); bar.querySelector('.bkpv').click(); return; }
+      if (e.key === 'ArrowLeft') { e.preventDefault(); goPrev(); return; }
+      if (e.key === 'ArrowRight') { e.preventDefault(); goNext(); return; }
       if (prev >= 0) {
-        if (e.key === 'ArrowRight') { e.preventDefault(); bar.querySelector('.bkpx').click(); return; }
         if (e.key === ' ' || e.key === 'Enter') fold(!S.classList.contains('bkfold'));
         e.preventDefault(); e.stopImmediatePropagation();
       }
@@ -464,7 +512,10 @@
       + '#bkpill{position:fixed;left:50%;bottom:14px;transform:translateX(-50%);z-index:2147483646;padding:9px 16px;border-radius:20px;border:none;background:#f5a623;color:#0b1220;font:bold 14px sans-serif;box-shadow:0 3px 10px rgba(0,0,0,.5)}#bkpill[hidden]{display:none}'
       + '.bkpbar{display:flex;align-items:center;gap:8px;margin:6px 0;font:14px sans-serif;color:#9fb3d1}.bkpbar button,.bkps button{flex:none;padding:7px 12px;border-radius:10px;border:1px solid #3a4f7a;background:#1b2a4a;color:#e6edf7;font:bold 14px sans-serif}.bkpbar button:disabled{opacity:.35}.bkpbar .bkpx{margin-left:auto;background:#8ab4f8;color:#0b1220;border-color:#8ab4f8}.bkpn{flex:1;min-width:0}.bkpn.bkwarn{color:#f5a623}'
       + '.bkps{display:flex;gap:6px;width:100%;margin-top:6px}.bkps .bkpq{flex:1;min-width:0;padding:8px 10px;border-radius:10px;border:1px solid #3a4f7a;background:#111a2e;color:#e6edf7;font:15px sans-serif}.bkps .bkpgo{background:#8ab4f8;color:#0b1220;border-color:#8ab4f8}'
-      + '#stage{cursor:pointer}#stage.bkfold .bkans{display:none!important}#stage .bkhint{display:none;text-align:center;color:#8ab4f8;font:bold 14px sans-serif;padding:14px 0}#stage.bkfold .bkhint{display:block}.bkpa{padding:12px 16px;text-align:left}.bkpl{margin-top:10px;font-size:13px;opacity:.8}';
+      + '#stage{-webkit-tap-highlight-color:transparent;-webkit-user-select:none;user-select:none}#stage,#stage *{animation:none!important;transition:none!important}#stage .bkhid{position:absolute!important;opacity:0!important;pointer-events:none!important;width:1px!important;height:1px!important;overflow:hidden!important;margin:0!important;padding:0!important;border:0!important}'
+      + '.bktool{display:flex;justify-content:flex-end;flex-wrap:wrap;gap:8px;margin:12px 0 4px}.bktool button{padding:8px 14px;border-radius:12px;border:1px solid #3a4f7a;background:#16203a;color:#e6edf7;font:15px sans-serif}.bktool .bkmk{flex-basis:auto}'
+      + '.bknav{display:flex;gap:10px;width:100%;grid-column:1/-1;flex-basis:100%}.bknav button{flex:1;padding:14px 8px;border-radius:14px;border:1px solid #3a4f7a;background:#1b2a4a;color:#e6edf7;font:bold 16px sans-serif}.bknav .bkgn{background:#8ab4f8;color:#0b1220;border-color:#8ab4f8}.bknav button:disabled{opacity:.35}'
+      + '#stage.bkfold .bkans{display:none!important}#stage .bkhint{display:none;text-align:center;color:#8ab4f8;font:bold 14px sans-serif;padding:14px 0}#stage.bkfold .bkhint{display:block}.bkpa{padding:12px 16px;text-align:left}.bkpl{margin-top:10px;font-size:13px;opacity:.8}';
     document.head.appendChild(css);
     if (location.pathname.indexOf('/bk/') === 0) return; // 앱이 만든 카드 화면은 자체 검색·듣기가 있음
     topRow();

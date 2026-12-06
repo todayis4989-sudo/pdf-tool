@@ -101,7 +101,7 @@ public class MainActivity extends Activity implements SpeakService.Listener {
         s.setSupportZoom(true);
         s.setBuiltInZoomControls(true);
         s.setDisplayZoomControls(false);
-        s.setTextZoom(100);
+        s.setTextZoom(getSharedPreferences("app", MODE_PRIVATE).getInt("zoom", 100));
         web.setBackgroundColor(0xff0b1220);
         web.addJavascriptInterface(new App(), "App");
         web.addJavascriptInterface(new Tts(), "BookTts");
@@ -147,6 +147,12 @@ public class MainActivity extends Activity implements SpeakService.Listener {
         if (path == null) path = "/";
         try {
             if (path.equals("/start.html")) return resp("text/html", getAssets().open("start.html"));
+            // 앱이 만든 화면(암기카드 도구): assets/bk/
+            if (path.startsWith("/bk/") && path.matches("/bk/[a-z0-9-]+\\.(html|js)")) {
+                String a = path.substring(1);
+                if (path.endsWith(".html")) return resp("text/html", inject(getAssets().open(a), ttsJs));
+                return resp("application/javascript", getAssets().open(a));
+            }
             if (path.equals("/me.img")) {
                 File me = new File(getFilesDir(), "me.img");
                 if (!me.isFile()) return notFound();
@@ -290,6 +296,21 @@ public class MainActivity extends Activity implements SpeakService.Listener {
         }
 
         /** 첫 화면 동그라미 사진 고르기 */
+        /** 글자 배율(%) */
+        @JavascriptInterface
+        public int zoom() {
+            return getSharedPreferences("app", MODE_PRIVATE).getInt("zoom", 100);
+        }
+
+        @JavascriptInterface
+        public void setZoom(int z) {
+            final int v = Math.max(70, Math.min(200, z));
+            getSharedPreferences("app", MODE_PRIVATE).edit().putInt("zoom", v).apply();
+            runOnUiThread(() -> {
+                if (web != null) web.getSettings().setTextZoom(v);
+            });
+        }
+
         @JavascriptInterface
         public void pickPhoto() {
             runOnUiThread(() -> {

@@ -42,7 +42,8 @@ details{margin-top:18px}summary{color:#f5a623;font-weight:700;padding:6px 0}
     <p class="msg" id="msg"></p>
     <div id="hr"></div>
     <button class="btn cont" id="cont" type="button" hidden></button>
-    <div class="row"><a class="btn pri" href="/study">📖 교재</a><a class="btn pri" href="/cards">🃏 암기카드</a></div>
+    <div class="row"><a class="btn pri" href="/study">📖 교재</a><a class="btn pri" href="/bk/cards.html">🃏 암기카드</a></div>
+    <p class="note" style="text-align:right;margin:2px 0"><a style="color:#9fb0cc" href="/cards">사이트 원래 카드 화면(연습하기) →</a></p>
   </div>
   <p class="msg" id="msg0"></p>
 
@@ -60,6 +61,7 @@ details{margin-top:18px}summary{color:#f5a623;font-weight:700;padding:6px 0}
     <p class="note">교재가 고쳐지면 3~4번을 다시 하면 새 내용으로 바뀝니다. 암기 표시는 그대로 남습니다.</p>
     <h2>듣기</h2>
     <p class="note">교재의 「설명 듣기」「이 장 이어 듣기」는 휴대폰의 한국어 음성으로 읽습니다. 화면을 꺼도 이어서 읽고, 알림에서 멈출 수 있습니다.</p>
+    <div class="sq" style="align-items:center"><span style="flex:1">글자 배율 <small class="note">(두 손가락으로 벌려 키우기도 됨)</small></span><button class="btn" id="zm" type="button">가－</button><b id="zv" style="min-width:3.2em;text-align:center">100%</b><button class="btn" id="zp" type="button">가＋</button><button class="btn" id="z0" type="button">100%</button></div>
     <button class="btn" id="vs" type="button">음성 설정 열기</button>
     <button class="btn" id="cs" type="button">카드 구조 보기 (화면 사진을 Claude 에게)</button>
     <pre id="cso" style="white-space:pre-wrap;font-size:11px;color:#c9d6ee;background:#111a2e;padding:8px;border-radius:8px" hidden></pre>
@@ -70,6 +72,7 @@ details{margin-top:18px}summary{color:#f5a623;font-weight:700;padding:6px 0}
   </details>
   <p class="mk-foot">— made for <b>꼬북이물대포<sup>TM</sup></b> —</p>
 </main>
+<script src="/bk/cards-data.js"></script>
 <script>
 const A=window.App,$=id=>document.getElementById(id);
 const msg=t=>{$('msg').textContent=t||'';$('msg0').textContent=$('have').hidden?(t||''):''};
@@ -99,13 +102,10 @@ function chunkAt(t,s){let d=0,q=false,e=false,i;const o=t[s],c=o==='{'?'}':']';
   for(i=s;i<t.length;i++){const ch=t[i];if(q){if(e)e=false;else if(ch==='\\')e=true;else if(ch==='"')q=false;continue}
     if(ch==='"')q=true;else if(ch==='{'||ch==='[')d++;else if(ch==='}'||ch===']'){d--;if(!d)break}}
   return t.slice(s,i+1)}
-function cardsOf(t){let v=null,i=t.indexOf('{"cards":');
-  if(i>=0){try{v=JSON.parse(chunkAt(t,i)).cards}catch(e){v=null}}
-  if(!v){i=t.indexOf('"cards":[');if(i>=0){try{v=JSON.parse(chunkAt(t,i+8))}catch(e){v=null}}}
-  if(!Array.isArray(v))return[];
-  return v.map((c,k)=>{const vals=Array.isArray(c)?c:(c&&typeof c==='object'?Object.values(c):[c]);
-    const S=vals.filter(x=>typeof x==='string').map(strip).filter(Boolean),u=S.find(x=>/^\d+\s*-\s*\d+$/.test(x))||'',T=S.filter(x=>x!==u);
-    return{k:'c',n:k,u,h:T[0]||'',t:T.slice(1).join(' · ')}}).filter(c=>c.h||c.t)}
+// 암기카드: 카드 화면(/bk/cards.html)과 같은 변환기로 읽는다
+function cardsOf(t){const B=window.BKconv?BKconv(t):null;if(!B||B.error)return[];
+const sp=h=>norm(String(h).replace(/<[^>]*>/g,' ').replace(/&nbsp;/g,' ').replace(/&lt;/g,'<').replace(/&gt;/g,'>').replace(/&amp;/g,'&'));
+  return B.D.map((d,k)=>({k:'c',n:k,id:B.ID[k],u:d[0],h:sp(d[3]),t:sp(d[4])}))}
 async function build(){if(IX)return IX;if(building)return building;
   building=(async()=>{const P=new DOMParser,X=[];
     for(let c=1;c<=16;c++){msg('검색 준비 중… '+c+'/16');let h;
@@ -141,7 +141,7 @@ function draw(W){W=W||words(HQ);const S=HIT.filter(o=>o.k==='s').length,C=HIT.le
   $('hr').innerHTML=h;const m=$('more');if(m)m.onclick=()=>{shown+=LIM;draw();save()}}
 $('hr').addEventListener('click',e=>{const b=e.target.closest('.hi');if(!b)return;const o=HIT[+b.dataset.i];save();
   if(o.k==='s'){SS('bk:hl',words(HQ).join(' '));location.href=o.p+'#'+o.id}
-  else location.href='/cards#fq='+encodeURIComponent(words(HQ)[0]||'')});
+  else location.href='/bk/cards.html#go='+encodeURIComponent(o.id)});
 function save(){try{history.replaceState({q:HQ,n:shown,y:Math.round(scrollY)},'')}catch(e){}}
 let sy=0;addEventListener('scroll',()=>{clearTimeout(sy);sy=setTimeout(save,300)},{passive:true});
 $('hgo').onclick=()=>{$('hq').blur();search($('hq').value)};
@@ -154,8 +154,8 @@ async function ask(cur){const q=norm($('aq').value);if(!q)return;cur=typeof cur=
   const sc=o=>W.reduce((s,w)=>s+(o.nh.includes(w)?3:0)+(o.ns.includes(w)?1:0),0);
   const top=X.filter(o=>o.k==='s').map(o=>({o,s:sc(o)})).filter(x=>x.s>0).sort((a,b)=>b.s-a.s).map(x=>x.o);
   const co=cur&&X.find(o=>o.k==='s'&&o.id===cur);if(co){const i=top.indexOf(co);if(i>=0)top.splice(i,1);top.unshift(co)}top.length=Math.min(top.length,3);
-  const ref=top.map(o=>'■ '+o.n+' '+o.h+' ('+o.c+')\n'+o.t.slice(0,900)).join('\n\n');
-  const p=['[소방 웹교재 앱에서 보낸 질문]','질문: '+q,'',top.length?'참고: 『정리된 소방기술사』(박내석) 웹 교재에서 질문 낱말이 많이 든 절의 글입니다.\n\n'+ref:'(교재에서 관련 절을 찾지 못함)','','위 교재 글을 근거로 답해 주세요. 교재에 없는 내용은 근거(법령·NFPC/NFTC·KS·NFPA 등 1차 자료)를 밝혀 구분해 주세요.'].join('\n');
+  const ref=top.map(o=>'- '+o.n+' '+o.h).join('\n');
+  const p=['질문: '+q,top.length?'참고(『정리된 소방기술사』 웹 교재 절):\n'+ref:'','짧고 핵심만 답해 주세요. 교재 밖 내용은 근거(법령·NFPC/NFTC 등)를 밝혀 주세요.'].filter(Boolean).join('\n');
   const ok=A.copyText(p);location.href='https://claude.ai/new?q='+encodeURIComponent(p);
   $('hr').innerHTML='<p class="hn">Claude 에 보낸 참고 절</p>'+(top.length?top.map(o=>'<button class="hi" data-j="'+esc(o.p+'#'+o.id)+'"><span class="k">교재</span><b>'+esc(o.n)+'</b>'+esc(o.h)+'<i>'+esc(o.c)+'</i></button>').join(''):'<p class="note">관련 절을 찾지 못해 질문만 보냈습니다.</p>');
   msg('Claude 새 대화를 열었습니다'+(ok?'. 입력칸이 비어 있으면 길게 눌러 붙여넣기 하세요(질문을 복사해 둠).':'.'));$('aq').value='';$('aq').blur()}
@@ -168,6 +168,8 @@ $('aq').addEventListener('input',()=>{const a=$('aq');a.style.height='auto';a.st
 $('cp').onclick=()=>{msg(A.copyExport()?'복사했습니다. 크롬 북마크 URL 칸에 붙여 넣으세요.':'복사하지 못했습니다.')};
 $('imp').onclick=()=>A.importBook();
 $('vs').onclick=()=>A.voiceSettings();
+const zs=v=>{if(!A.setZoom)return;A.setZoom(v);$('zv').textContent=A.zoom()+'%'};if(A.zoom)$('zv').textContent=A.zoom()+'%';
+$('zm').onclick=()=>zs(A.zoom()-10);$('zp').onclick=()=>zs(A.zoom()+10);$('z0').onclick=()=>zs(100);
 // 카드 데이터의 칸 구조만 짧게 보여 준다(앱 카드 화면을 만들 때 씀)
 $('cs').onclick=async()=>{const o=$('cso');o.hidden=false;o.textContent='읽는 중…';
   try{const t=await (await fetch('/cards')).text(),i=t.indexOf('{"cards":');let D=null;

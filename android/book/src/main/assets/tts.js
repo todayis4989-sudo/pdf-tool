@@ -34,7 +34,9 @@
   Utt.prototype.removeEventListener = function (n, f) { off(this, n, f); };
 
   var uid = 0, gen = 0, Q = []; // Q: 아직 끝나지 않은 것(맨 앞이 지금 읽는 것)
-  function send(it) { N.speak(it.id + '#' + gen, it.u.text, +it.u.rate || 1, +it.u.pitch || 1); }
+  // SSML(<speak>…<break/>) 은 글로 바꿔 보낸다
+  function plainT(t) { t = String(t); return /^\s*<speak>/.test(t) ? t.replace(/<break[^>]*>/g, ', ').replace(/<[^>]+>/g, '') : t; }
+  function send(it) { N.speak(it.id + '#' + gen, plainT(it.u.text), +it.u.rate || 1, +it.u.pitch || 1); }
   var synth = {
     speaking: false, pending: false, paused: false, onvoiceschanged: null,
     getVoices: function () { return [VOICE]; },
@@ -191,6 +193,7 @@
       + '.bkplay{position:fixed;right:14px;bottom:18px;z-index:2147483646;width:56px;height:56px;border-radius:50%;border:none;background:#8ab4f8;color:#0b1220;font:22px sans-serif;box-shadow:0 3px 10px rgba(0,0,0,.5);opacity:.92}'
       + '.bkplay.on{background:#f5a623}';
     document.head.appendChild(css);
+    if (location.pathname.indexOf('/bk/') === 0) return; // 앱이 만든 카드 화면은 자체 검색·듣기가 있음
     topRow();
     listenBtn();
     setTimeout(function () {

@@ -1,0 +1,172 @@
+/* 소방 웹교재 앱: 가져온 교재 묶음의 /cards 화면에서 카드 데이터를 꺼내, 단답카드 화면(cards.html)이 쓰는 꼴(BK)로 바꾼다.
+ * - BKconv(글) : /cards 글 → BK (카드 칸 이름을 몰라도 값 모양으로 질문·답·단원·단계를 가려낸다)
+ * - cards.html 에서 불리면 /cards 를 바로 읽어 window.BK 를 만든다. */
+(function () {
+  'use strict';
+  var norm = function (t) { return String(t == null ? '' : t).replace(/\s+/g, ' ').trim(); };
+  var strip = function (h) { return norm(String(h).replace(/<br\s*\/?>/gi, ' ').replace(/<\/(div|p|li)>/gi, ' ').replace(/<[^>]*>/g, ' ').replace(/&nbsp;/g, ' ').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&')); };
+  var esc = function (t) { return String(t).replace(/[&<>"]/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]; }); };
+
+  // 문자열('"`)과 괄호 짝을 맞춰 { … } 또는 [ … ] 덩어리를 꺼낸다
+  function chunkAt(t, s) {
+    var d = 0, q = '', e = false, i;
+    for (i = s; i < t.length; i++) {
+      var ch = t[i];
+      if (q) { if (e) e = false; else if (ch === '\\') e = true; else if (ch === q) q = ''; continue; }
+      if (ch === '"' || ch === "'" || ch === '`') q = ch;
+      else if (ch === '{' || ch === '[') d++;
+      else if (ch === '}' || ch === ']') { d--; if (!d) break; }
+    }
+    return t.slice(s, i + 1);
+  }
+  function lit(c) { try { return JSON.parse(c); } catch (e) {} try { return Function('"use strict";return (' + c + ')')(); } catch (e) { return null; } }
+  // 데이터 덩어리: {"cards":[…], …} 또는 {cards:[…], …}
+  function dataOf(t) {
+    var re = /\{\s*["']?cards["']?\s*:\s*\[/g, m;
+    while ((m = re.exec(t))) { var v = lit(chunkAt(t, m.index)); if (v && Array.isArray(v.cards) && v.cards.length) return v; }
+    re = /["']?cards["']?\s*[:=]\s*\[/g;
+    while ((m = re.exec(t))) { var a = lit(chunkAt(t, t.indexOf('[', m.index))); if (Array.isArray(a) && a.length) return { cards: a }; }
+    return null;
+  }
+
+  var UREX = /^\d{1,2}-\d{1,3}$/;
+  function sv(v) { return Array.isArray(v) ? v.map(sv).join(' ') : v && typeof v === 'object' ? Object.keys(v).map(function (k) { return sv(v[k]); }).join(' ') : String(v == null ? '' : v); }
+  // 칸마다 값 모양을 재어 역할을 정한다
+  function roles(cards) {
+    var S = cards.slice(0, 400), K = {}, keys = [];
+    S.forEach(function (c) {
+      Object.keys(c).forEach(function (k) {
+        var o = K[k]; if (!o) { o = K[k] = { k: k, n: 0, num: 0, str: 0, arr: 0, unit: 0, len: 0, nums: {}, q: 0 }; keys.push(k); }
+        var v = c[k]; if (v === null || v === undefined || v === '') return;
+        o.n++;
+        if (typeof v === 'number') { o.num++; o.nums[v] = 1; }
+        else if (Array.isArray(v)) { o.arr++; o.len += strip(sv(v)).length; }
+        else if (typeof v === 'string') { o.str++; o.len += strip(v).length; if (UREX.test(v.trim().replace(/^u/, ''))) o.unit++; if (/[?？]\s*$|(은|는)\?$/.test(strip(v))) o.q++;  if (!/^[\w.:#-]{1,40}$/.test(v.trim())) o.word = (o.word || 0) + 1; }
+      });
+    });
+    var N = S.length, R = {};
+    keys.forEach(function (k) { K[k].avg = K[k].len / Math.max(1, K[k].str + K[k].arr); });
+    var by = function (f) { return keys.filter(function (k) { return f(K[k]); }); };
+    // 단원(13-23)
+    R.u = by(function (o) { return o.unit > N * 0.6; }).sort(function (a, b) { return K[b].unit - K[a].unit; })[0];
+    // 암기 기록 열쇠(r): 사이트 코드가 mem[c.r] 를 쓴다
+    R.r = K.r ? 'r' : by(function (o) { return o.num === o.n && o.n > N * 0.9 && Object.keys(o.nums).length > N * 0.9; })[0];
+    // 단계: 작은 정수 몇 가지
+    var st = by(function (o) { return o.k !== R.r && o.num > N * 0.6 && Object.keys(o.nums).length <= 6 && Object.keys(o.nums).every(function (x) { return +x >= 0 && +x <= 9; }); });
+    st.sort(function (a, b) { return (/^(s|st|stage|lv|level|l|g|grade)$/i.test(b) ? 1 : 0) - (/^(s|st|stage|lv|level|l|g|grade)$/i.test(a) ? 1 : 0); });
+    R.s = st[0];
+    // 글 칸: 질문은 짧고 물음표가 많은 칸, 답은 가장 긴 칸
+    var tx = by(function (o) { return o.k !== R.u && (o.str + o.arr) > N * 0.3 && o.avg >= 2 && (o.arr || (o.word || 0) > o.str * 0.2); }); // 영문·숫자뿐인 id 칸은 뺀다
+    var qn = /^(q|question|title|t|h|front|f|k)$/i, an = /^(a|ans|answer|back|b|d|body|c|content)$/i;
+    R.q = tx.filter(function (k) { return qn.test(k) && K[k].n > N * 0.9; })[0] ||
+      tx.filter(function (k) { return K[k].n > N * 0.9; }).sort(function (a, b) { return (K[b].q - K[a].q) || (K[a].avg - K[b].avg); })[0];
+    R.a = tx.filter(function (k) { return k !== R.q && an.test(k); })[0] ||
+      tx.filter(function (k) { return k !== R.q; }).sort(function (a, b) { return K[b].avg * K[b].n - K[a].avg * K[a].n; })[0];
+    R.x = tx.filter(function (k) { return k !== R.q && k !== R.a; });
+    R.K = K; R.N = N;
+    return R;
+  }
+  function html(v) {
+    if (Array.isArray(v)) return v.map(function (x) { return '<div class="bkli">' + (typeof x === 'string' ? (/<[a-z][^>]*>/i.test(x) ? x : esc(x)) : esc(sv(x))) + '</div>'; }).join('');
+    v = String(v == null ? '' : v);
+    if (/<[a-z][^>]*>/i.test(v)) return v.replace(/<script[\s\S]*?<\/script>/gi, '');
+    return v.split(/\n+/).filter(function (l) { return l.trim(); }).map(function (l) { return '<div>' + esc(l) + '</div>'; }).join('');
+  }
+  function unitTitles(D) {
+    var M = {}, put = function (k, v) { k = String(k).replace(/^u/, ''); v = typeof v === 'string' ? v : v && typeof v === 'object' ? (v.t || v.h || v.title || v.name || v.n || Object.keys(v).map(function (x) { return typeof v[x] === 'string' ? v[x] : ''; }).filter(Boolean)[0]) : ''; if (UREX.test(k) && v) M[k] = strip(v); };
+    var u = D.units;
+    if (Array.isArray(u)) u.forEach(function (x) { if (Array.isArray(x)) put(x[0], x[1]); else if (x && typeof x === 'object') put(x.id || x.u || x.no || x.k, x); });
+    else if (u && typeof u === 'object') Object.keys(u).forEach(function (k) { put(k, u[k]); });
+    return M;
+  }
+  function chTitles(D) {
+    var M = {}, c = D.ch || D.chapters;
+    var put = function (k, v) { k = parseInt(String(k).replace(/\D/g, ''), 10); v = typeof v === 'string' ? v : v && typeof v === 'object' ? (v.t || v.title || v.name || v.h || '') : ''; if (k && v) M[k] = strip(v).replace(/^제?\s*\d+\s*장\s*/, ''); };
+    if (Array.isArray(c)) c.forEach(function (x, i) { if (Array.isArray(x)) put(x[0], x[1]); else if (typeof x === 'string') put(i + 1, x); else if (x) put(x.no || x.n || x.id || i + 1, x); });
+    else if (c && typeof c === 'object') Object.keys(c).forEach(function (k) { put(k, c[k]); });
+    return M;
+  }
+  function memKey(t) { var m = /setItem\(\s*(['"])([^'"]+)\1\s*,\s*JSON\.stringify\(\s*mem\s*\)/.exec(t); return m ? m[2] : null; }
+
+  function BKconv(text) {
+    var Dd = dataOf(text);
+    if (!Dd) return { error: '카드 데이터를 찾지 못했습니다' };
+    var cards = Dd.cards.map(function (c) { return Array.isArray(c) ? Object.assign({}, c) : c; }).filter(function (c) { return c && typeof c === 'object'; });
+    var R = roles(cards);
+    if (!R.q || !R.u) return { error: '카드 칸을 가려내지 못했습니다', roles: R };
+    var UT = unitTitles(Dd), CT = chTitles(Dd), maxS = 1;
+    var rows = [];
+    cards.forEach(function (c, i) {
+      var u = String(c[R.u] || '').trim().replace(/^u/, '');
+      if (!UREX.test(u)) return;
+      var ch = +u.split('-')[0], s = R.s ? +c[R.s] || 1 : 1;
+      if (s > maxS) maxS = s;
+      var qh = html(c[R.q]), ah = R.a ? html(c[R.a]) : '';
+      var ex = (R.x || []).map(function (k) { var v = c[k]; return v === '' || v == null || (Array.isArray(v) && !v.length) ? '' : '<div class="bkx">' + html(v) + '</div>'; }).join('');
+      rows.push({ u: u, ch: ch, ut: UT[u] || '', s: s, q: qh, a: ah + ex, r: R.r ? c[R.r] : i, qp: strip(sv(c[R.q])), ap: strip((R.a ? sv(c[R.a]) : '') + ' ' + (R.x || []).map(function (k) { return sv(c[k]); }).join(' ')) });
+    });
+    // 교재 순서(장·절 번호)대로
+    var un = function (u) { var p = u.split('-'); return +p[0] * 1000 + +p[1]; };
+    rows.sort(function (a, b) { return un(a.u) - un(b.u); });
+    var B = { D: [], SAY: [], PN: [], R: [], UN: [], PCL: {}, PCR: {}, CT: CT, UT: UT, roles: { u: R.u, r: R.r, s: R.s, q: R.q, a: R.a, x: R.x }, memKey: memKey(text) };
+    var pri = function (s) { return s <= 1 ? 1 : s === 2 ? 2 : 3; };
+    B.PL = { 1: R.s ? '1단계' : '카드', 2: '2단계', 3: maxS > 3 ? '3단계 이상' : '3단계' };
+    rows.forEach(function (o) {
+      B.D.push([o.u, o.ut || ('제' + o.ch + '장'), pri(o.s), o.q, o.a, '', '', 0]);
+      B.SAY.push([o.qp, o.ap]);
+      B.PN.push(o.ch); B.R.push(o.r);
+    });
+    var chs = [];
+    B.PN.forEach(function (c) { if (chs.indexOf(c) < 0) chs.push(c); });
+    chs.sort(function (a, b) { return a - b; });
+    chs.forEach(function (c, i) {
+      var us = rows.filter(function (o) { return o.ch === c; }).map(function (o) { return o.u; });
+      B.UN.push([c, CT[c] || ('제' + c + '장'), us.length, (i % 5) + 1, '']);
+      B.PCL[c] = '제' + c + '장';
+      B.PCR[c] = us[0] === us[us.length - 1] ? us[0] : us[0] + '~' + us[us.length - 1];
+    });
+    B.RANGE = chs.length ? '제' + chs[0] + '~' + chs[chs.length - 1] + '장' : '';
+    B.VOL = '정리된 소방기술사'; B.TITLE = '암기카드';
+    B.ID = B.D.map(function (d) { return d[0] + '|' + d[3].replace(/<[^>]*>/g, ''); });
+    B.link = function (u) { var t = B.UT[u] || ''; return '<a href="/ch/' + u.split('-')[0] + '#u' + u + '">교재 ' + u + (t ? ' ' + esc(t) : '') + ' ↗</a>'; };
+    // 사이트 암기 기록(mem)과 외움 표시를 맞춘다
+    B.loadMem = function () { try { return B.memKey ? JSON.parse(localStorage.getItem(B.memKey) || '{}') || {} : {}; } catch (e) { return {}; } };
+    B.saveMem = function (done, ID) {
+      if (!B.memKey) return;
+      var m = B.loadMem();
+      ID.forEach(function (id, i) { var r = B.R[i]; if (r === undefined || r === null) return; if (done.has(id)) { if (!m[r]) m[r] = 1; } else delete m[r]; });
+      try { localStorage.setItem(B.memKey, JSON.stringify(m)); } catch (e) {}
+    };
+    return B;
+  }
+  window.BKconv = BKconv;
+
+  // cards.html: 바로 읽어 BK 를 만든다(이 화면은 데이터가 있어야 그릴 수 있으므로 기다려서 읽음)
+  if (/^\/bk\/cards\.html$/.test(location.pathname)) {
+    var B = null, why = '';
+    try {
+      var x = new XMLHttpRequest(); x.open('GET', '/cards', false); x.send();
+      if (x.status === 200) B = BKconv(x.responseText); else why = '가져온 교재가 없습니다';
+    } catch (e) { why = String(e); }
+    if (!B || B.error || !B.D.length) {
+      why = why || (B && B.error) || '카드가 0장입니다';
+      B = { D: [], SAY: [], PN: [], R: [], UN: [], PCL: {}, PCR: {}, PL: { 1: '1단계', 2: '2단계', 3: '3단계' }, RANGE: '', VOL: '', TITLE: '암기카드', ID: [], link: function () { return ''; }, saveMem: function () {}, error: why };
+    }
+    // 외움 표시: 앱 기록 + 사이트 기록(mem)
+    try {
+      var k = 'fc_bk_done', have = JSON.parse(localStorage.getItem(k) || '[]'), m = B.loadMem ? B.loadMem() : {}, set = {};
+      have.forEach(function (id) { set[id] = 1; });
+      B.ID.forEach(function (id, i) { if (m[B.R[i]]) set[id] = 1; });
+      localStorage.setItem(k, JSON.stringify(Object.keys(set)));
+    } catch (e) {}
+    window.BK = B;
+    addEventListener('DOMContentLoaded', function () {
+      var s = document.getElementById('bksub');
+      if (s) s.textContent = B.error ? '카드를 읽지 못했습니다: ' + B.error : '웹 교재 암기카드 · ' + B.RANGE + ' · 카드 ' + B.D.length.toLocaleString() + '장';
+      var st = document.createElement('style');
+      st.textContent = '.bkli{padding:4px 0;border-bottom:1px dashed var(--line)}.bkli:last-child{border-bottom:0}.bkx{margin-top:8px;padding-top:6px;border-top:1px solid var(--line);color:var(--muted);font-size:.95em}';
+      document.head.appendChild(st);
+      if (!B.R || !B.PL || B.PL[1] === '카드') document.querySelectorAll('.rc').forEach(function (b) { if (b.dataset.p !== '1') b.hidden = true; else b.textContent = '전체'; });
+    });
+  }
+})();

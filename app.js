@@ -19,6 +19,29 @@ const nextFrame = () => new Promise((r) => {
   else { yieldQ.push(r); yieldCh.port2.postMessage(0); }
 });
 
+// pdf.js 는 연산이 많은 쪽을 여러 조각으로 나눠 그리며, 조각 사이를 requestAnimationFrame 으로 기다린다
+// (pdf.js 4.10.38 InternalRenderTask._scheduleNext, 표시용 그리기일 때). 그런데 화면이 꺼지거나 다른 앱이 앞에 있어
+// 페이지가 hidden 이면 브라우저가 이 콜백을 부르지 않는다(HTML 표준 'update the rendering': hidden 문서는 제외).
+// 그래서 그런 쪽에서 인식이 영영 멈췄다(사용자 폰: 27/66 에서 몇 시간 멈춤, 여기서는 rAF 를 막아 재현).
+// 인식하는 동안만 rAF 를 메시지 채널 작업으로 바꿔, 보이든 안 보이든 다음 조각을 바로 그리게 한다.
+let rafSaved = null;
+function rafFree(on) {
+  if (on && !rafSaved) {
+    rafSaved = [window.requestAnimationFrame, window.cancelAnimationFrame];
+    let id = 0; const dead = new Set();
+    window.requestAnimationFrame = (cb) => {
+      const k = ++id;
+      yieldQ.push(() => { if (!dead.delete(k)) cb(performance.now()); });
+      yieldCh.port2.postMessage(0);
+      return k;
+    };
+    window.cancelAnimationFrame = (k) => { dead.add(k); };
+  } else if (!on && rafSaved) {
+    [window.requestAnimationFrame, window.cancelAnimationFrame] = rafSaved;
+    rafSaved = null;
+  }
+}
+
 /* ---------- 탭 ---------- */
 document.querySelectorAll('.tabs button').forEach((b) => b.addEventListener('click', () => {
   document.querySelectorAll('.tabs button').forEach((x) => x.classList.toggle('on', x === b));
@@ -1161,6 +1184,7 @@ function startOcr(resume) {
 
   keepAwake(true);
   bgRunStart(); // 단추 처리 안(사용자 동작)에서 바로 시작해야 재생이 허용된다
+  rafFree(true);
   ocrRunning = true;
   return run(resume ? '저장된 인식 이어서 하는 중…' : '글자 인식 준비 중…', async () => {
     showBusyNote();
@@ -1614,6 +1638,7 @@ function startOcr(resume) {
     ocrRunning = false;
     keepAwake(false);
     bgRunStop();
+    rafFree(false);
     if (!completed) refreshResumeBanner(); // 취소·오류로 멈췄으면 [이어서 하기]를 보여 준다
   });
 }

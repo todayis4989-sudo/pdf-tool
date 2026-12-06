@@ -13,4 +13,4 @@ dependencyResolutionManagement {
     }
 }
 rootProject.name = "CardReader"
-include ':app'
+include ':app', ':book'

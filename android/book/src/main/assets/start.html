@@ -1,0 +1,65 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>소방 웹교재</title>
+<style>
+body{margin:0;background:#0b1220;color:#e6edf7;font:15px/1.6 system-ui,sans-serif}
+main{max-width:560px;margin:0 auto;padding:18px 16px 60px}
+h1{font-size:21px;margin:6px 0 2px}h2{font-size:16px;margin:22px 0 6px;color:#f5a623}
+.sub{color:#9fb0cc;font-size:13px;margin:0 0 14px}
+.btn{display:block;width:100%;box-sizing:border-box;margin:8px 0;padding:13px;border-radius:12px;border:1px solid #3a4f7a;background:#1b2a4a;color:inherit;font:inherit;font-weight:700;text-align:center;text-decoration:none}
+.pri{background:#8ab4f8;color:#0b1220;border-color:#8ab4f8}
+.row{display:grid;grid-template-columns:1fr 1fr;gap:8px}.row .btn{margin:0}
+ol{padding-left:20px}li{margin:6px 0}code{background:#111a2e;padding:1px 4px;border-radius:4px}
+.note{color:#9fb0cc;font-size:13px}.msg{min-height:22px;color:#f5a623;font-weight:700}
+.del{background:none;border:1px solid #6b2a2a;color:#f28b82}
+</style>
+</head>
+<body>
+<main>
+  <h1>정리된 소방기술사 · 웹 교재</h1>
+  <p class="sub" id="sub">확인 중…</p>
+  <p class="msg" id="msg"></p>
+
+  <div id="have" hidden>
+    <div class="row"><a class="btn pri" href="/study">📖 교재</a><a class="btn pri" href="/cards">🃏 암기카드</a></div>
+  </div>
+
+  <h2 id="h-get">교재 가져오기</h2>
+  <ol>
+    <li>아래 「내보내기 글 복사」를 누릅니다.</li>
+    <li>크롬에서 북마크를 하나 만들고(⋮ → ☆), ⋮ → ★ 로 「북마크 수정」을 엽니다. 폴더는 <b>모바일 북마크</b>, 이름은 <code>교재저장</code>, URL 칸은 모두 지우고 복사한 글을 붙여 넣습니다.</li>
+    <li>크롬 탭에서 로그인된 웹 교재를 열고, 주소창에 <code>교재저장</code> 입력 → ☆ 교재저장을 누릅니다. 맨 위 주황색 줄에 진행이 나오고 <code>fpe-book.fpe</code> 가 다운로드 폴더에 저장됩니다.</li>
+    <li>이 앱에서 「교재 파일 가져오기」를 눌러 그 파일을 고릅니다.</li>
+  </ol>
+  <button class="btn" id="cp" type="button">내보내기 글 복사</button>
+  <button class="btn pri" id="imp" type="button">교재 파일 가져오기</button>
+  <p class="note">교재가 고쳐지면 3~4번을 다시 하면 새 내용으로 바뀝니다. 암기 표시는 그대로 남습니다.</p>
+
+  <h2>듣기</h2>
+  <p class="note">교재의 「설명 듣기」「이 장 이어 듣기」는 휴대폰의 한국어 음성으로 읽습니다. 화면을 꺼도 이어서 읽습니다.</p>
+  <button class="btn" id="vs" type="button">음성 설정 열기</button>
+
+  <h2>알아 둘 것</h2>
+  <p class="note">본인 계정으로 받은 교재를 이 휴대폰에서만 보는 개인 보관용입니다. 파일을 다른 사람에게 보내지 마세요. 댓글·의견 보내기·서버에 저장되는 진도는 이 앱에서 쓸 수 없습니다(암기 표시는 휴대폰에 저장).</p>
+  <button class="btn del" id="del" type="button" hidden>교재 지우기</button>
+  <p class="note" id="ver"></p>
+</main>
+<script>
+const A=window.App,$=id=>document.getElementById(id),msg=t=>{$('msg').textContent=t||''};
+function render(){let i={};try{i=JSON.parse(A.info())}catch(e){}
+  $('have').hidden=!i.has;$('del').hidden=!i.has;
+  $('sub').textContent=i.has?('가져온 날: '+new Date(i.time).toLocaleString('ko-KR',{dateStyle:'medium',timeStyle:'short'})):'아직 가져온 교재가 없습니다. 아래 순서대로 가져오세요.';
+  $('h-get').textContent=i.has?'교재 새로 가져오기':'교재 가져오기';
+  $('ver').textContent='앱 '+A.version()}
+$('cp').onclick=()=>{msg(A.copyExport()?'복사했습니다. 크롬 북마크 URL 칸에 붙여 넣으세요.':'복사하지 못했습니다.')};
+$('imp').onclick=()=>A.importBook();
+$('vs').onclick=()=>A.voiceSettings();
+$('del').onclick=()=>{if(confirm('가져온 교재를 지울까요?\n(암기 표시 기록은 남습니다)')){A.deleteBook();render();msg('지웠습니다.')}};
+window.app={busy:t=>msg(t),done(ok,n){render();msg(ok?'가져왔습니다('+n+'개 파일).':'교재 파일이 아니거나 읽지 못했습니다. 「교재저장」으로 받은 fpe-book.fpe 파일을 고르세요.');if(ok)setTimeout(()=>{location.href='/study'},700)}};
+render();
+</script>
+</body>
+</html>

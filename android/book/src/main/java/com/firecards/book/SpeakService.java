@@ -96,9 +96,15 @@ public final class SpeakService extends Service implements TextToSpeech.OnInitLi
     }
 
     private void tell(String id, String type) {
+        // 쉼으로 나눈 조각: 첫 조각의 시작만 원래 id로 알리고 나머지 조각 알림은 버린다(끝은 마지막 조각이 원래 id로 알림)
+        if (id != null && id.startsWith("~")) {
+            if (id.startsWith("~s|") && "start".equals(type)) id = id.substring(3);
+            else return;
+        }
+        final String fid = id;
         main.post(() -> {
             Listener l = listener;
-            if (l != null) l.onSpeech(id, type);
+            if (l != null) l.onSpeech(fid, type);
         });
     }
 
@@ -124,8 +130,25 @@ public final class SpeakService extends Service implements TextToSpeech.OnInitLi
         tts.setSpeechRate(Math.max(0.3f, Math.min(3f, rate)));
         tts.setPitch(Math.max(0.5f, Math.min(2f, pitch)));
         String t = text == null ? "" : text.trim();
-        if (t.isEmpty()) tts.playSilentUtterance(1, TextToSpeech.QUEUE_ADD, id);
-        else tts.speak(t, TextToSpeech.QUEUE_ADD, new Bundle(), id);
+        if (t.isEmpty()) { tts.playSilentUtterance(1, TextToSpeech.QUEUE_ADD, id); return; }
+        // 화면이 넣은 쉼 표시 \u0001300\u0001 (SSML <break time="300ms"/> 를 tts.js 가 바꾼 것): 그 자리에 진짜 쉼을 넣는다
+        String[] parts = t.split("\u0001");
+        if (parts.length < 3) { tts.speak(t.replace("\u0001", " "), TextToSpeech.QUEUE_ADD, new Bundle(), id); return; }
+        int last = parts.length - 1;
+        while (last > 0 && parts[last].trim().isEmpty()) last--;
+        boolean first = true;
+        for (int i = 0; i <= last; i++) {
+            String seg = parts[i].trim();
+            if (i % 2 == 1) {
+                long ms; try { ms = Math.min(3000, Long.parseLong(seg)); } catch (NumberFormatException e) { ms = 300; }
+                if (i < last) tts.playSilentUtterance(ms, TextToSpeech.QUEUE_ADD, "~|" + id + "#" + i);
+                continue;
+            }
+            if (seg.isEmpty() && i < last) continue;
+            String uid = i == last ? id : (first ? "~s|" : "~|") + id + "#" + i;
+            tts.speak(seg, TextToSpeech.QUEUE_ADD, new Bundle(), uid);
+            first = false;
+        }
     }
 
     /** 화면이 멈춤을 눌렀을 때: 쌓인 문장만 버린다(화면은 이미 알고 있음) */

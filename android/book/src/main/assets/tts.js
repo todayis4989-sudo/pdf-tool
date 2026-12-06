@@ -35,8 +35,8 @@
   Utt.prototype.removeEventListener = function (n, f) { off(this, n, f); };
 
   var uid = 0, gen = 0, Q = []; // Q: 아직 끝나지 않은 것(맨 앞이 지금 읽는 것)
-  // SSML(<speak>…<break/>) 은 글로 바꿔 보낸다
-  function plainT(t) { t = String(t); return /^\s*<speak>/.test(t) ? t.replace(/<break[^>]*>/g, ', ').replace(/<[^>]+>/g, '') : t; }
+  // <break time="300ms"/> 는 앱이 진짜 쉼을 넣도록 \u0001300\u0001 로 바꾼다(쉼표로 바꾸면 및 뒤에서 음이 내려가 어색함 — 읽기규칙)
+  function plainT(t) { t = String(t); return /^\s*<speak>/.test(t) ? t.replace(/<break[^>]*?time=["']?(\d+)\s*ms["']?[^>]*>/g, '\u0001$1\u0001').replace(/<break[^>]*>/g, '\u0001300\u0001').replace(/<[^>]+>/g, '').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&') : t; }
   function send(it) { N.speak(it.id + '#' + gen, plainT(it.u.text), +it.u.rate || 1, +it.u.pitch || 1); }
   var synth = {
     speaking: false, pending: false, paused: false, onvoiceschanged: null,

@@ -573,8 +573,8 @@ async function getWorker(lang, onLog) {
  */
 const RECYCLE_PAGES = window.__recyclePages || 8;
 const isWasmAbort = (e) => /Aborted|RuntimeError|out of memory|memory access out of bounds/i.test(String(e && (e.message || e)));
-function safeWorkerFor(lang, onLog) {
-  const st = { langs: lang.split('+'), params: {} };
+function safeWorkerFor(lang, onLog, where) {
+  const st = { langs: lang.split('+'), params: {} }, skips = [];
   const fresh = async () => {
     if (worker) { const old = worker; worker = null; workerLang = null; old.terminate().catch(() => {}); }
     const w = await getWorker(st.langs.join('+'), onLog);
@@ -590,7 +590,17 @@ function safeWorkerFor(lang, onLog) {
     }
   };
   return {
-    recognize: (img, o, out) => call((w) => w.recognize(img, o, out)),
+    skips,
+    // 새 인식기로 다시 해도 또 죽는 그림(사용자 폰: 66쪽 문서 34쪽의 3차 '조명 보정' 그림 — 다시 열어도 같은 곳에서 죽음)은
+    // 그 인식 한 번만 빈 결과로 넘기고 계속한다. 다른 판(원본·잡음 제거)과 다른 다시 읽기는 그대로 쓴다.
+    recognize: async (img, o, out) => {
+      try { return await call((w) => w.recognize(img, o, out)); } catch (e) {
+        if (!isWasmAbort(e)) throw e;
+        await fresh();
+        skips.push(where());
+        return { data: { text: '', blocks: [] } };
+      }
+    },
     setParameters: (p) => { Object.assign(st.params, p); return call((w) => w.setParameters(p)); },
     reinitialize: (langs, oem) => { st.langs = langs.slice(); return call((w) => w.reinitialize(langs, oem)); },
     recycle: fresh,
@@ -999,6 +1009,7 @@ async function finishOcr(st, head) {
   if (lows) extra += `<p class="warn">※ 신뢰도 70% 미만 낱말 ${lows}곳은 아래 쪽별 결과에 <mark>주황색</mark>으로 표시했습니다. 아래 <b>[확인 필요한 줄 고치기]</b>로 원본 사진을 보며 바로 고칠 수 있습니다.</p>`;
   const lowPages = pds.filter((r) => r.conf < 65).map((r) => r.page);
   if (lowPages.length) extra += `<p class="warn">※ ${lowPages.join(', ')}쪽은 신뢰도가 낮습니다. 손글씨이거나 글씨가 흐린 경우로 보입니다. 이 인식 엔진(Tesseract)은 인쇄된 글자용이라 손글씨는 거의 읽지 못합니다(Tesseract 공식 FAQ). 손글씨는 [확인 필요한 줄 고치기]로 직접 적어 넣으세요.</p>`;
+  if (st.aborts && st.aborts.length) extra += `<p class="warn">※ 인식기(Tesseract)가 다음 그림에서 두 번 연달아 멈춰, 그 한 번의 인식만 건너뛰고 나머지 결과로 이어 했습니다: ${esc([...st.aborts.reduce((m, t) => m.set(t, (m.get(t) || 0) + 1), new Map())].map(([t, n]) => (n > 1 ? `${t} ${n}번` : t)).join(', '))}</p>`;
   if (st.reduced.length) extra += `<p class="warn">※ 메모리 보호를 위해 다음 쪽은 해상도를 낮춰 인식했습니다: ${st.reduced.join(', ')}</p>`;
   if (st.noiseDropped.length) extra += `<p class="hint">※ 스캔 잡음으로 판단해 뺀 글자(한 글자·아주 작음·신뢰도 80% 미만): ${esc(st.noiseDropped.join(', '))}</p>`;
   if (st.cropSkipped) extra += `<p class="hint">※ 확인 필요한 줄이 많아 처음 ${MAX_CROPS}줄만 고치기 화면에 넣었습니다(메모리 보호).</p>`;
@@ -1296,7 +1307,7 @@ function startOcr(resume) {
         else if (m.status && m.progress !== undefined && !stage) $('#busySub').textContent = `${m.status} ${Math.round(m.progress * 100)}%`;
       };
       await step(getWorker(lang, log));
-      w = safeWorkerFor(lang, log);
+      w = safeWorkerFor(lang, log, () => $('#busySub').textContent.replace(/ · 인식 \d+%$/, '').replace(/ 준비$/, ''));
       return w;
     };
 
@@ -1705,7 +1716,7 @@ function startOcr(resume) {
     }
     await step(pdf.destroy()); pdf = null;
     if (storeOk) { try { await OcrStore.setMeta({ finished: true }); } catch (e) { storeOk = false; storeErr = e && e.message ? e.message : String(e); } }
-    ocrState = { src: ocrSrc, results, reduced, noiseDropped, cropSkipped, jobId, stored: storeOk, storeErr };
+    ocrState = { src: ocrSrc, results, reduced, noiseDropped, cropSkipped, jobId, stored: storeOk, storeErr, aborts: w ? w.skips : [] };
     progress(indices.length, indices.length, '저장하는 중');
     $('#busyMsg').textContent = '검색 가능한 PDF 만드는 중…';
     await nextFrame();

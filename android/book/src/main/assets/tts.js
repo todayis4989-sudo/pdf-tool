@@ -141,7 +141,7 @@
     var bar = document.querySelector('.topbar');
     var row = document.createElement('div');
     row.className = 'bkrow';
-    row.innerHTML = '<a class="bkh" href="/start.html" title="홈">⌂</a><input class="bkq" type="search" enterkeyhint="search" autocomplete="off" placeholder="검색 · Claude 질문"><button type="button" class="bkf">찾기</button><button type="button" class="bkc">Claude</button>';
+    row.innerHTML = '<a class="bkh" href="/start.html" title="홈">⌂</a><input class="bkq" size="1" type="search" enterkeyhint="search" autocomplete="off" placeholder="검색 · Claude 질문"><button type="button" class="bkf">찾기</button><button type="button" class="bkc">Claude</button>';
     var inp = row.querySelector('.bkq');
     function go(kind) {
       var q = norm(inp.value);
@@ -664,10 +664,10 @@
   addEventListener('DOMContentLoaded', function () {
     var css = document.createElement('style');
     css.textContent = 'mark.bkhl{background:#f5a623;color:#0b1220;border-radius:2px;padding:0 1px}'
-      + '.bkrow{flex:1 0 100%;display:flex;gap:5px;align-items:center;padding:6px 0 2px;box-sizing:border-box;font:14px sans-serif}'
+      + '.bkrow{flex:1 0 100%;width:100%;max-width:100%;min-width:0;overflow:hidden;display:flex;gap:4px;align-items:center;padding:6px 0 2px;box-sizing:border-box;font:13px sans-serif}'
       + '.bkrow.bkfix{position:fixed;top:0;left:0;right:0;z-index:2147483645;background:#0b1220;padding:6px 8px;border-bottom:1px solid #2a3a5a}'
-      + '.bkrow .bkq{flex:1;min-width:0;padding:7px 10px;border-radius:10px;border:1px solid #3a4f7a;background:#111a2e;color:#e6edf7;font:inherit}'
-      + '.bkrow button,.bkrow .bkh{flex:none;padding:7px 10px;border-radius:10px;border:1px solid #3a4f7a;background:#1b2a4a;color:#e6edf7;font:inherit;font-weight:700;text-decoration:none;line-height:1.2}'
+      + '.bkrow .bkq{flex:1 1 0;width:0;min-width:0;padding:7px 8px;border-radius:10px;border:1px solid #3a4f7a;background:#111a2e;color:#e6edf7;font:inherit}'
+      + '.bkrow button,.bkrow .bkh{flex:none;padding:7px 8px;border-radius:10px;border:1px solid #3a4f7a;background:#1b2a4a;color:#e6edf7;font:inherit;font-weight:700;text-decoration:none;line-height:1.2}'
       + '.bkrow .bkf{background:#8ab4f8;color:#0b1220;border-color:#8ab4f8}.bkrow .bkc{background:#f5a623;color:#0b1220;border-color:#f5a623}'
       + '.bkp{display:inline-flex;align-items:center;justify-content:center;vertical-align:middle;width:28px;height:28px;margin:0 6px 2px 0;padding:0;border-radius:50%;border:1.5px solid #8ab4f8;background:#16233d;color:#8ab4f8;font:11px/1 sans-serif;cursor:pointer;flex:none}'
       + '.bkp small{font-size:9px;margin-left:1px}.bknow{outline:2px solid #f5a623;outline-offset:3px;border-radius:4px}'

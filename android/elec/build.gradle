@@ -1,0 +1,48 @@
+plugins {
+    id 'com.android.application'
+}
+
+// 서명 키는 저장소에 넣지 않는다. keystore.properties(로컬) 또는 환경 변수(CI)에서 읽는다.
+def ksProps = new Properties()
+def ksFile = rootProject.file('keystore.properties')
+if (ksFile.exists()) ksFile.withInputStream { ksProps.load(it) }
+def ksPath = ksProps['storeFile'] ?: System.getenv('CARDS_KEYSTORE')
+def ksPass = ksProps['storePassword'] ?: System.getenv('CARDS_KEYSTORE_PASSWORD')
+def ksAlias = ksProps['keyAlias'] ?: System.getenv('CARDS_KEY_ALIAS')
+def ksKeyPass = ksProps['keyPassword'] ?: System.getenv('CARDS_KEY_PASSWORD')
+
+android {
+    namespace 'com.firecards.elec'
+    compileSdk 35
+
+    defaultConfig {
+        applicationId 'com.firecards.elec'
+        minSdk 26
+        targetSdk 35
+        versionCode 1
+        versionName '1.0'
+    }
+
+    signingConfigs {
+        release {
+            if (ksPath) {
+                storeFile rootProject.file(ksPath) // 상대 경로면 android/ 폴더 기준
+                storePassword ksPass
+                keyAlias ksAlias
+                keyPassword ksKeyPass
+            }
+        }
+    }
+
+    buildTypes {
+        release {
+            minifyEnabled false
+            if (ksPath) signingConfig signingConfigs.release
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+}

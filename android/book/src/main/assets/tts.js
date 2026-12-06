@@ -1,7 +1,8 @@
 /* 소방 웹교재 앱: 교재 화면마다 맨 앞에 넣는 스크립트.
  * 1) 브라우저 음성(speechSynthesis)을 안드로이드 음성으로 바꾼다. 브라우저처럼 차례로 쌓아 읽고, 끝날 때마다 알린다.
  * 2) 화면이 꺼져도 화면 스크립트가 읽기를 멈추지 않게 '화면 보임' 상태를 유지한다.
- * 3) 맨 위 고정줄에 검색·Claude 질문 칸을, 오른쪽 아래에 「여기서부터 듣기」 동그라미를 둔다.
+ * 3) 맨 위 고정줄에 검색·Claude 질문 칸, 교재 본문에 대본 문단별 ▶(그 문단부터 듣기)를 둔다.
+ * 4) 암기카드 연습하기: 눌러서 뒤집기·접기, 검색한 카드만 연습, ◀ 이전 카드.
  * 주의: <script> 안에 그대로 들어가므로 닫는 script 태그 글자를 쓰지 않는다. */
 (function () {
   'use strict';
@@ -148,9 +149,9 @@
       var a = kind === 'ask' ? curArt() : null;
       location.href = '/start.html#' + kind + '=' + encodeURIComponent(q) + (a ? '&cur=' + encodeURIComponent(a.id) : '');
     }
-    row.querySelector('.bkf').onclick = function () { go('q'); };
+    row.querySelector('.bkf').onclick = function () { if (window.__bkCardsFind && norm(inp.value)) { inp.blur(); window.__bkCardsFind(norm(inp.value)); return; } go('q'); };
     row.querySelector('.bkc').onclick = function () { go('ask'); };
-    inp.addEventListener('keydown', function (e) { if (e.key === 'Enter') { e.preventDefault(); go('q'); } });
+    inp.addEventListener('keydown', function (e) { e.stopPropagation(); if (e.key === 'Enter') { e.preventDefault(); row.querySelector('.bkf').click(); } });
     if (bar) {
       bar.style.flexWrap = 'wrap';
       bar.appendChild(row);
@@ -260,6 +261,196 @@
       });
     });
   }
+  /* ── 암기카드 연습하기(/cards): 사이트 틀은 그대로 두고 기능만 더한다 ──
+   * 1) 카드를 누르면 앞면 → 뒷면, 뒷면에서 누르면 답 접기·펼치기
+   * 2) 연습하기 안 검색: 그 말이 든 카드만 연습(맞지 않는 카드는 사이트 「건너뛰기」로 넘김)
+   * 3) ◀ 이전 카드: 지나간 카드를 다시 보기(다 보면 「지금 카드로」)
+   * 4) 목록 찾기 칸·맨 위 검색줄과 연습하기 검색을 함께 쓴다 */
+  function cardsPrac() {
+    var V = document.getElementById('v-prac'), S = document.getElementById('stage');
+    if (!V || !S) return;
+    var KQ = 'bk:pq', pq = norm(SS(KQ) || ''), B = null, mine = false, prev = -1, hist = [], frag = null;
+    var mo = null, quiet = function () { if (mo) mo.takeRecords(); mine = false; };
+    var cur = { key: '', snap: '', i: -1 }, run = { seen: {}, n: 0 }, front = [];
+    var ns = function (t) { return String(t || '').replace(/\s+/g, '').toLowerCase(); };
+    function btn(re) { var L = S.querySelectorAll('button'); for (var i = 0; i < L.length; i++) if (L[i].offsetParent && re.test(norm(L[i].textContent))) return L[i]; return null; }
+    var isFront = function () { return !!btn(/^뒷면/); }, isBack = function () { return !!btn(/^암기함|^외웠/); };
+    // 사이트 카드 자료(질문·답 글)를 읽어 검색에 쓴다
+    (function load() {
+      var s = document.createElement('script'); s.src = '/bk/cards-data.js';
+      s.onload = function () {
+        var x = new XMLHttpRequest(); x.open('GET', '/cards');
+        x.onload = function () { try { B = window.BKconv(x.responseText); if (!B || !B.D || !B.D.length) B = null; } catch (e) { B = null; } count(); if (pq) check(); };
+        x.send();
+      };
+      document.head.appendChild(s);
+    })();
+    // 지금 화면의 카드가 자료의 몇 번째인지
+    function which() {
+      if (!B) return -1;
+      var t = ns(S.textContent), m = /(\d{1,2}-\d{1,3})/.exec(S.textContent), best = -1, bl = 0;
+      for (var pass = 0; pass < 2 && best < 0; pass++)
+        for (var i = 0; i < B.D.length; i++) {
+          if (pass === 0 && (!m || B.D[i][0] !== m[1])) continue;
+          var q = ns(B.SAY[i][0]);
+          if (q.length > bl && t.indexOf(q) >= 0) { best = i; bl = q.length; }
+        }
+      return best;
+    }
+    function hit(i, text) {
+      var W = pq.toLowerCase().split(' ').map(ns).filter(Boolean);
+      var h = i >= 0 ? ns(B.D[i][0] + B.D[i][1] + B.SAY[i][0] + B.SAY[i][1]) : ns(text);
+      return W.every(function (w) { return h.indexOf(w) >= 0; });
+    }
+    // 검색 줄·이전 단추
+    var bar = document.createElement('div'); bar.className = 'bkpbar';
+    bar.innerHTML = '<button type="button" class="bkpv">◀ 이전 카드</button><span class="bkpn"></span><button type="button" class="bkpx" hidden>지금 카드로 ▶</button>';
+    S.parentNode.insertBefore(bar, S);
+    var sb = document.createElement('div'); sb.className = 'bkps';
+    sb.innerHTML = '<input type="search" class="bkpq" enterkeyhint="search" autocomplete="off" placeholder="카드 검색 (예: 연소범위) — 그 카드만 연습"><button type="button" class="bkpgo">거르기</button><button type="button" class="bkpclr">모두</button>';
+    var tools = V.querySelector('.tools') || V;
+    tools.appendChild(sb);
+    var qi = sb.querySelector('.bkpq'); qi.value = pq;
+    function setQ(q) {
+      pq = norm(q); qi.value = pq; SS(KQ, pq || null);
+      var f = document.getElementById('f-q'); if (f && pq && !f.value) f.value = pq;
+      run = { seen: {}, n: 0 }; count();
+      if (prev >= 0) back();
+      check();
+    }
+    sb.querySelector('.bkpgo').onclick = function () { qi.blur(); setQ(qi.value); };
+    sb.querySelector('.bkpclr').onclick = function () { setQ(''); };
+    qi.addEventListener('keydown', function (e) { e.stopPropagation(); if (e.key === 'Enter') { e.preventDefault(); qi.blur(); setQ(qi.value); } });
+    qi.addEventListener('search', function () { if (!qi.value) setQ(''); });
+    function count(msg) {
+      var n = bar.querySelector('.bkpn'), t = '';
+      if (pq) {
+        t = '검색 「' + pq + '」';
+        if (B) {
+          var mem = B.loadMem ? B.loadMem() : {}, a = 0, d = 0;
+          for (var i = 0; i < B.D.length; i++) if (hit(i)) { a++; if (mem[B.R[i]]) d++; }
+          t += ' ' + a + '장 · 남은 ' + (a - d) + '장';
+        }
+      }
+      if (msg) t = msg;
+      n.textContent = t; n.classList.toggle('bkwarn', !!msg);
+    }
+    // 앞면이 맞지 않는 카드면 건너뛰기
+    function check() {
+      if (prev >= 0 || !pq || run.done || !V.offsetParent || !isFront()) { S.style.visibility = ''; return; }
+      var i = which(), key = i >= 0 ? 'i' + i : ns(S.textContent);
+      if (hit(i, S.textContent)) { run = { seen: {}, n: 0 }; S.style.visibility = ''; count(); return; }
+      if (run.seen[key] || run.n > 3000) {
+        S.style.visibility = ''; run = { seen: {}, n: 0, done: true };
+        count('「' + pq + '」 카드가 지금 고른 범위에 더 없습니다 (단계·장·답안 칸 확인, 또는 「모두」)');
+        return;
+      }
+      run.seen[key] = 1; run.n++;
+      var sk = btn(/^건너뛰기/);
+      if (!sk) { S.style.visibility = ''; return; }
+      S.style.visibility = 'hidden';
+      sk.click();
+      setTimeout(check, 30); // 사이트가 늦게 그릴 때
+    }
+    // 뒷면에서 답 부분 찾기: 앞면에 보이던 글이 아닌 덩어리(단추 줄은 빼고)
+    function frontTexts() {
+      var o = {}, L = S.querySelectorAll('*');
+      for (var i = 0; i < L.length; i++) if (L[i].offsetParent || L[i] === S) { var t = norm(L[i].textContent); if (t) o[t] = 1; }
+      return o;
+    }
+    function markAns(F) {
+      var hasF = function (e) { if (F[norm(e.textContent)]) return true; var L = e.querySelectorAll('*'); for (var i = 0; i < L.length; i++) if (F[norm(L[i].textContent)]) return true; return false; };
+      (function walk(p) {
+        for (var c = p.firstElementChild; c; c = c.nextElementSibling) {
+          if (/^(BUTTON|SCRIPT|STYLE)$/.test(c.tagName) || c.classList.contains('bkhint')) continue;
+          if (c.querySelector('button') || hasF(c)) { walk(c); continue; }
+          if (c.querySelector('a') && !norm(c.textContent.replace(/교재|↗|[\d-]/g, '')).length) continue;
+          if (norm(c.textContent) || c.querySelector('img,svg,canvas,table')) c.classList.add('bkans');
+        }
+      })(S);
+      var a = S.querySelector('.bkans');
+      if (a && !S.querySelector('.bkhint')) { var h = document.createElement('div'); h.className = 'bkhint'; h.textContent = '▼ 눌러서 답 보기'; a.parentNode.insertBefore(h, a); }
+    }
+    function fold(on) { S.classList.toggle('bkfold', on); }
+    // 사이트가 카드를 다시 그릴 때마다
+    function onRender() {
+      if (mine) return;
+      if (prev >= 0) { prev = -1; frag = null; bar.querySelector('.bkpx').hidden = true; } // 사이트가 새로 그렸으면 이전 보기 끝
+      if (isFront()) {
+        var i = which(), key = i >= 0 ? 'i' + i : ns(S.textContent);
+        if (key !== cur.key) { if (cur.snap) { hist.push(cur); if (hist.length > 60) hist.shift(); } cur = { key: key, snap: '', i: i }; }
+        front = frontTexts(); fold(false);
+        cur.snap = S.innerHTML;
+        check();
+      } else if (isBack()) {
+        mine = true; if (!S.querySelector('.bkans')) markAns(front); fold(false); quiet();
+        cur.snap = S.innerHTML;
+      }
+      bar.querySelector('.bkpv').disabled = !hist.length;
+    }
+    var mt = 0;
+    mo = new MutationObserver(function (R) { if (mine || R.every(function (r) { return r.type === 'attributes' && r.target === S; })) return; clearTimeout(mt); mt = setTimeout(onRender, 0); });
+    mo.observe(S, { childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: ['class', 'style', 'hidden'] });
+    // 화면 누르기: 앞면 → 뒷면, 뒷면 → 답 접기/펼치기
+    S.addEventListener('click', function (e) {
+      if (e.target.closest('button,a,input,select,label,summary,textarea')) return;
+      var sel = getSelection && getSelection(); if (sel && String(sel).length) return;
+      if (prev < 0 && isFront()) { var b = btn(/^뒷면/); if (b) b.click(); return; }
+      if (S.querySelector('.bkans')) fold(!S.classList.contains('bkfold'));
+    });
+    // 이전 카드 보기
+    function show(k) {
+      mine = true;
+      if (prev < 0) { frag = document.createDocumentFragment(); while (S.firstChild) frag.appendChild(S.firstChild); }
+      prev = k; var h = hist[k];
+      S.innerHTML = h.snap;
+      var L = S.querySelectorAll('button'); for (var i = 0; i < L.length; i++) L[i].style.display = 'none';
+      var tip = S.querySelector('.bkhint');
+      if (!S.querySelector('.bkans') && B && h.i >= 0) {
+        var d = document.createElement('div'); d.className = 'bkans bkpa'; d.innerHTML = B.D[h.i][4] + '<div class="bkpl">' + B.link(B.D[h.i][0]) + '</div>'; S.appendChild(d);
+      }
+      if (!tip && S.querySelector('.bkans')) { var t = document.createElement('div'); t.className = 'bkhint'; t.textContent = '▼ 눌러서 답 보기'; var a = S.querySelector('.bkans'); a.parentNode.insertBefore(t, a); }
+      var hint = S.querySelectorAll('*'); for (var j = 0; j < hint.length; j++) if (/^답을 떠올려/.test(norm(hint[j].textContent)) && !hint[j].children.length) hint[j].style.display = 'none';
+      fold(true); S.style.visibility = '';
+      quiet();
+      bar.querySelector('.bkpx').hidden = false;
+      bar.querySelector('.bkpv').disabled = k === 0;
+      count('이전 카드 ' + (hist.length - k) + '장 전 — 눌러서 답 보기');
+      S.scrollIntoView({ block: 'nearest' });
+    }
+    function back() {
+      if (prev < 0) return;
+      mine = true; S.innerHTML = ''; if (frag) S.appendChild(frag); frag = null; prev = -1; fold(false); quiet();
+      bar.querySelector('.bkpx').hidden = true; bar.querySelector('.bkpv').disabled = !hist.length; count();
+    }
+    bar.querySelector('.bkpv').onclick = function () { var k = prev < 0 ? hist.length - 1 : prev - 1; if (k >= 0) show(k); };
+    bar.querySelector('.bkpx').onclick = function () { if (prev < hist.length - 1) show(prev + 1); else back(); };
+    // 이전 보기 중에는 사이트 단축키(스페이스·1·2)를 막고, ←·→ 로 이전·다음
+    addEventListener('keydown', function (e) {
+      if (!V.offsetParent || /INPUT|TEXTAREA|SELECT/.test((e.target.tagName || ''))) return;
+      if (e.key === 'ArrowLeft') { e.preventDefault(); bar.querySelector('.bkpv').click(); return; }
+      if (prev >= 0) {
+        if (e.key === 'ArrowRight') { e.preventDefault(); bar.querySelector('.bkpx').click(); return; }
+        if (e.key === ' ' || e.key === 'Enter') fold(!S.classList.contains('bkfold'));
+        e.preventDefault(); e.stopImmediatePropagation();
+      }
+    }, true);
+    // 목록의 찾기 칸 → 「연습하기」를 누르면 그 말로 거른 연습
+    var gp = document.getElementById('go-prac'), fq = document.getElementById('f-q');
+    if (gp && fq) gp.addEventListener('click', function () { var q = norm(fq.value); if (q && q !== pq) setTimeout(function () { setQ(q); }, 50); }, true);
+    // 맨 위 검색줄의 「찾기」: 이 화면에서는 카드 거르기
+    window.__bkCardsFind = function (q) {
+      if (fq) { fq.value = q; ['input', 'change', 'keyup'].forEach(function (t) { fq.dispatchEvent(new Event(t, { bubbles: true })); }); }
+      setQ(q);
+    };
+    // 단계·장 바꿈은 사이트가 다시 그린다 → 그 뒤 다시 거름
+    ['p-stage', 'p-ch', 'p-ans'].forEach(function (id) { var e = document.getElementById(id); if (e) e.addEventListener('change', function () { run = { seen: {}, n: 0 }; setTimeout(check, 60); }); });
+    // 「연습하기」 탭으로 막 넘어왔을 때도 거른다
+    document.addEventListener('click', function () { if (pq) setTimeout(check, 120); });
+    addEventListener('hashchange', function () { setTimeout(check, 120); });
+    count(); setTimeout(onRender, 0);
+  }
+
   addEventListener('DOMContentLoaded', function () {
     var css = document.createElement('style');
     css.textContent = 'mark.bkhl{background:#f5a623;color:#0b1220;border-radius:2px;padding:0 1px}'
@@ -270,11 +461,15 @@
       + '.bkrow .bkf{background:#8ab4f8;color:#0b1220;border-color:#8ab4f8}.bkrow .bkc{background:#f5a623;color:#0b1220;border-color:#f5a623}'
       + '.bkp{display:inline-flex;align-items:center;justify-content:center;vertical-align:middle;width:28px;height:28px;margin:0 6px 2px 0;padding:0;border-radius:50%;border:1.5px solid #8ab4f8;background:#16233d;color:#8ab4f8;font:11px/1 sans-serif;cursor:pointer;flex:none}'
       + '.bkp small{font-size:9px;margin-left:1px}.bknow{outline:2px solid #f5a623;outline-offset:3px;border-radius:4px}'
-      + '#bkpill{position:fixed;left:50%;bottom:14px;transform:translateX(-50%);z-index:2147483646;padding:9px 16px;border-radius:20px;border:none;background:#f5a623;color:#0b1220;font:bold 14px sans-serif;box-shadow:0 3px 10px rgba(0,0,0,.5)}#bkpill[hidden]{display:none}';
+      + '#bkpill{position:fixed;left:50%;bottom:14px;transform:translateX(-50%);z-index:2147483646;padding:9px 16px;border-radius:20px;border:none;background:#f5a623;color:#0b1220;font:bold 14px sans-serif;box-shadow:0 3px 10px rgba(0,0,0,.5)}#bkpill[hidden]{display:none}'
+      + '.bkpbar{display:flex;align-items:center;gap:8px;margin:6px 0;font:14px sans-serif;color:#9fb3d1}.bkpbar button,.bkps button{flex:none;padding:7px 12px;border-radius:10px;border:1px solid #3a4f7a;background:#1b2a4a;color:#e6edf7;font:bold 14px sans-serif}.bkpbar button:disabled{opacity:.35}.bkpbar .bkpx{margin-left:auto;background:#8ab4f8;color:#0b1220;border-color:#8ab4f8}.bkpn{flex:1;min-width:0}.bkpn.bkwarn{color:#f5a623}'
+      + '.bkps{display:flex;gap:6px;width:100%;margin-top:6px}.bkps .bkpq{flex:1;min-width:0;padding:8px 10px;border-radius:10px;border:1px solid #3a4f7a;background:#111a2e;color:#e6edf7;font:15px sans-serif}.bkps .bkpgo{background:#8ab4f8;color:#0b1220;border-color:#8ab4f8}'
+      + '#stage{cursor:pointer}#stage.bkfold .bkans{display:none!important}#stage .bkhint{display:none;text-align:center;color:#8ab4f8;font:bold 14px sans-serif;padding:14px 0}#stage.bkfold .bkhint{display:block}.bkpa{padding:12px 16px;text-align:left}.bkpl{margin-top:10px;font-size:13px;opacity:.8}';
     document.head.appendChild(css);
     if (location.pathname.indexOf('/bk/') === 0) return; // 앱이 만든 카드 화면은 자체 검색·듣기가 있음
     topRow();
     if (/^\/ch\/\d+$/.test(location.pathname)) scriptButtons();
+    if (location.pathname === '/cards') cardsPrac();
     setTimeout(function () {
       // 이어서 보기: 남겨 둔 화면 위치로
       var gy = SS('bk:goY');

@@ -133,13 +133,13 @@ async function search(q,keepY){HQ=norm(q);const H=$('hr');if(!HQ){H.innerHTML=''
   HIT=X.filter(o=>K.every(k=>o.ns.includes(k))).map(o=>({o,s:(K.every(k=>o.nh.includes(k))?2:0)+(o.k==='s'?1:0)})).sort((a,b)=>b.s-a.s).map(x=>x.o);
   shown=Math.max(LIM,keepY&&history.state&&history.state.n||0);draw(W);save()}
 function draw(W){W=W||words(HQ);const S=HIT.filter(o=>o.k==='s').length,C=HIT.length-S;
-  let h='<p class="hn">「'+esc(HQ)+'」 교재 '+S+'절 · 암기카드 '+C+'장</p>';
+  let h='<p class="hn">「'+esc(HQ)+'」 교재 '+S+'절 · 암기카드 '+C+'장</p>'+(C?'<button class="btn" id="hprac" type="button">🃏 이 카드 '+C+'장만 연습하기</button>':'');
   h+=HIT.slice(0,shown).map((o,i)=>o.k==='s'
     ?'<button class="hi" data-i="'+i+'"><span class="k">교재</span><b>'+esc(o.n)+'</b>'+hl(o.h,W)+'<i>'+esc(o.c)+' · '+snip(o,W)+'</i></button>'
     :'<button class="hi" data-i="'+i+'"><span class="k">카드</span>'+(o.u?'<b>'+esc(o.u)+'</b>':'')+hl(o.h,W)+(o.t?'<i>'+snip(o,W)+'</i>':'')+'</button>').join('');
   if(HIT.length>shown)h+='<button class="btn" id="more" type="button">더 보기 ('+(HIT.length-shown)+')</button>';
   if(!HIT.length)h+='<p class="note">찾은 것이 없습니다. 낱말을 줄이거나 바꿔 보세요.</p>';
-  $('hr').innerHTML=h;const m=$('more');if(m)m.onclick=()=>{shown+=LIM;draw();save()}}
+  $('hr').innerHTML=h;const hp=$('hprac');if(hp)hp.onclick=()=>{save();SS('bk:pq',HQ);location.href='/cards#prac'};const m=$('more');if(m)m.onclick=()=>{shown+=LIM;draw();save()}}
 $('hr').addEventListener('click',e=>{const b=e.target.closest('.hi');if(!b)return;const o=HIT[+b.dataset.i];save();
   if(o.k==='s'){SS('bk:hl',words(HQ).join(' '));location.href=o.p+'#'+o.id}
   else location.href='/bk/cards.html#go='+encodeURIComponent(o.id)});

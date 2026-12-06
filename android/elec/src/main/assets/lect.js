@@ -14,6 +14,8 @@
     5: 'https://www.youtube.com/watch?v=7Dii7xQKLJk&t=4s', // 전기설비기술기준(56쪽)
     6: 'https://www.youtube.com/watch?v=aJG4wNcJ9wk'  // 제어공학(77쪽)
   };
+  // 채널 홈(유튜브가 알려 준 지은이 주소: @전기는빠지직)
+  var CH = 'https://www.youtube.com/@%EC%A0%84%EA%B8%B0%EB%8A%94%EB%B9%A0%EC%A7%80%EC%A7%81';
   function go(n) {
     var u = L[n] || L[0];
     try { if (window.CardApp && CardApp.openUrl) { CardApp.openUrl(u); return; } } catch (e) {}
@@ -37,7 +39,7 @@
       // 꼬북이 사진 자리: 책 지은이(전기는빠지직) 글자 배지. 꼬북이는 아래 「어플 made by」 글씨로만 남긴다
       '.mk img{display:none!important}' +
       '.mk .jlogo span{display:block;margin:0;text-align:center;white-space:nowrap;letter-spacing:0;color:inherit;background:none;font-size:inherit;line-height:1.15}' +
-      '.jlogo{box-sizing:border-box;width:118px;height:106px;margin-left:auto;border:4px solid currentColor;border-radius:24px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:1px;color:var(--fg);line-height:1.15;text-align:center}' +
+      '.jlogo{box-sizing:border-box;width:118px;height:106px;margin-left:auto;border:4px solid currentColor;border-radius:24px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:1px;color:var(--fg);line-height:1.15;text-align:center;cursor:pointer}.jlogo:active{transform:scale(.97)}' +
       '.mk .jlogo .t1{font-size:21px;font-weight:800;letter-spacing:-.02em}.mk .jlogo .t2{font-size:11.5px;font-weight:700;color:var(--muted);margin-top:3px}' +
       '.mk .jlogo .yt{display:block;width:20px;height:14px;border-radius:4px;background:#d4291f;position:relative;margin-bottom:4px}' +
       '.mk .jlogo .yt::after{content:"";position:absolute;left:8px;top:3.5px;border-left:6px solid #fff;border-top:3.5px solid transparent;border-bottom:3.5px solid transparent}';
@@ -59,7 +61,7 @@
     [].forEach.call(document.querySelectorAll('.mk'), function (m) {
       if (m.querySelector('.jlogo')) return;
       var d = document.createElement('div');
-      d.className = 'jlogo'; d.setAttribute('role', 'img'); d.setAttribute('aria-label', '전기는빠지직(송건웅)');
+      d.className = 'jlogo'; d.setAttribute('role', 'link'); d.setAttribute('aria-label', '전기는빠지직(송건웅) 유튜브 채널'); d.title = '전기는빠지직 유튜브 채널';
       d.innerHTML = '<span class="yt"></span><span class="t1">전기는</span><span class="t1">빠지직</span><span class="t2">송건웅</span>';
       m.insertBefore(d, m.firstChild);
     });
@@ -69,6 +71,12 @@
   }
   // 과목 칸 안의 강의 단추: 과목 열기보다 먼저 받는다
   addEventListener('click', function (e) {
+    var j = e.target && e.target.closest && e.target.closest('.jlogo');
+    if (j) {
+      e.preventDefault(); e.stopImmediatePropagation();
+      try { if (window.CardApp && CardApp.openUrl) { CardApp.openUrl(CH); return; } } catch (x) {}
+      location.href = CH; return;
+    }
     var s = e.target && e.target.closest && e.target.closest('.lec');
     if (!s) return;
     e.preventDefault(); e.stopImmediatePropagation();

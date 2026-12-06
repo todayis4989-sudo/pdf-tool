@@ -7,10 +7,10 @@
   window.__lect = true;
   var L = {
     0: 'https://www.youtube.com/watch?v=_hp_eCmVJCU', // 전과목 통합 강의(책 1쪽)
-    1: 'https://qr.me-qr.com/JN9Y9NoD',              // 회로이론(2쪽)
-    2: 'https://qr.me-qr.com/K3EJ62K1',              // 전기자기학(13쪽)
+    1: 'https://youtu.be/aw8fBq6DBcY',               // 회로이론(2쪽 QR → me-qr 안내 쪽의 영상 주소)
+    2: 'https://www.youtube.com/watch?v=4thh17KV0Is&t=635s', // 전기자기학(13쪽 QR → 영상 주소)
     3: 'https://www.youtube.com/watch?v=82tbBhSQPKk', // 전기기기(24쪽)
-    4: 'https://qr.me-qr.com/kTgJWEAn',              // 전력공학(41쪽)
+    4: 'https://www.youtube.com/watch?v=lGflZ514QSc', // 전력공학(41쪽 QR → 영상 주소)
     5: 'https://www.youtube.com/watch?v=7Dii7xQKLJk&t=4s', // 전기설비기술기준(56쪽)
     6: 'https://www.youtube.com/watch?v=aJG4wNcJ9wk'  // 제어공학(77쪽)
   };
@@ -33,7 +33,14 @@
     var st = document.createElement('style');
     st.textContent = '.lec{align-self:flex-start;margin-top:5px;font-size:11.5px;font-weight:700;line-height:1.5;color:#fff;background:#d4291f;border-radius:999px;padding:2px 9px;cursor:pointer}' +
       '.lecb{display:block;width:100%;margin:0 0 8px;min-height:44px;border-radius:12px;font-weight:700;color:#fff!important;background:#d4291f!important;border-color:#d4291f!important}' +
-      '#lecv{color:#fff;background:#d4291f;border-color:#d4291f;font-weight:700;margin-left:6px}';
+      '#lecv{color:#fff;background:#d4291f;border-color:#d4291f;font-weight:700;margin-left:6px}' +
+      // 꼬북이 사진 자리: 책 지은이(전기는빠지직) 글자 배지. 꼬북이는 아래 「어플 made by」 글씨로만 남긴다
+      '.mk img{display:none!important}' +
+      '.mk .jlogo span{display:block;margin:0;text-align:center;white-space:nowrap;letter-spacing:0;color:inherit;background:none;font-size:inherit;line-height:1.15}' +
+      '.jlogo{box-sizing:border-box;width:118px;height:106px;margin-left:auto;border:4px solid currentColor;border-radius:24px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:1px;color:var(--fg);line-height:1.15;text-align:center}' +
+      '.mk .jlogo .t1{font-size:21px;font-weight:800;letter-spacing:-.02em}.mk .jlogo .t2{font-size:11.5px;font-weight:700;color:var(--muted);margin-top:3px}' +
+      '.mk .jlogo .yt{display:block;width:20px;height:14px;border-radius:4px;background:#d4291f;position:relative;margin-bottom:4px}' +
+      '.mk .jlogo .yt::after{content:"";position:absolute;left:8px;top:3.5px;border-left:6px solid #fff;border-top:3.5px solid transparent;border-bottom:3.5px solid transparent}';
     document.head.appendChild(st);
     var hb = document.querySelector('#hmain .hb');
     if (hb && !document.getElementById('lech')) {
@@ -49,6 +56,13 @@
       v.onclick = function () { go(cur()); };
       back.after(v);
     }
+    [].forEach.call(document.querySelectorAll('.mk'), function (m) {
+      if (m.querySelector('.jlogo')) return;
+      var d = document.createElement('div');
+      d.className = 'jlogo'; d.setAttribute('role', 'img'); d.setAttribute('aria-label', '전기는빠지직(송건웅)');
+      d.innerHTML = '<span class="yt"></span><span class="t1">전기는</span><span class="t1">빠지직</span><span class="t2">송건웅</span>';
+      m.insertBefore(d, m.firstChild);
+    });
     tiles();
     var g = document.getElementById('ug');
     if (g) new MutationObserver(tiles).observe(g, { childList: true });

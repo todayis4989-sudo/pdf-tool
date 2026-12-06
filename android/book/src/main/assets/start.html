@@ -42,8 +42,7 @@ details{margin-top:18px}summary{color:#f5a623;font-weight:700;padding:6px 0}
     <p class="msg" id="msg"></p>
     <div id="hr"></div>
     <button class="btn cont" id="cont" type="button" hidden></button>
-    <div class="row"><a class="btn pri" href="/study">📖 교재</a><a class="btn pri" href="/cards">🃏 암기카드</a></div>
-    <p class="note" style="text-align:right;margin:2px 0"><a style="color:#9fb0cc" href="/bk/cards.html">단답카드식 목록 화면 →</a></p>
+    <div class="row"><a class="btn pri" href="/study">📖 교재</a><a class="btn pri" href="/bk/cards.html">🃏 암기카드</a></div>
   </div>
   <p class="msg" id="msg0"></p>
 
@@ -63,9 +62,6 @@ details{margin-top:18px}summary{color:#f5a623;font-weight:700;padding:6px 0}
     <p class="note">교재의 「설명 듣기」「이 장 이어 듣기」는 휴대폰의 한국어 음성으로 읽습니다. 화면을 꺼도 이어서 읽고, 알림에서 멈출 수 있습니다.</p>
     <div class="sq" style="align-items:center"><span style="flex:1">글자 배율 <small class="note">(두 손가락으로 벌려 키우기도 됨)</small></span><button class="btn" id="zm" type="button">가－</button><b id="zv" style="min-width:3.2em;text-align:center">100%</b><button class="btn" id="zp" type="button">가＋</button><button class="btn" id="z0" type="button">100%</button></div>
     <button class="btn" id="vs" type="button">음성 설정 열기</button>
-    <button class="btn pri" id="cs2" type="button">카드 화면 구조 복사 (Claude 에게 붙여 넣기)</button>
-    <button class="btn" id="cs" type="button">카드 구조 보기 (화면 사진을 Claude 에게)</button>
-    <pre id="cso" style="white-space:pre-wrap;font-size:11px;color:#c9d6ee;background:#111a2e;padding:8px;border-radius:8px" hidden></pre>
     <h2>알아 둘 것</h2>
     <p class="note">본인 계정으로 받은 교재를 이 휴대폰에서만 보는 개인 보관용입니다. 파일을 다른 사람에게 보내지 마세요. 댓글·의견 보내기·서버 진도 기록은 이 앱에서 쓸 수 없습니다(암기 표시는 휴대폰에 저장).</p>
     <button class="btn del" id="del" type="button" hidden>교재 지우기</button>
@@ -133,13 +129,13 @@ async function search(q,keepY){HQ=norm(q);const H=$('hr');if(!HQ){H.innerHTML=''
   HIT=X.filter(o=>K.every(k=>o.ns.includes(k))).map(o=>({o,s:(K.every(k=>o.nh.includes(k))?2:0)+(o.k==='s'?1:0)})).sort((a,b)=>b.s-a.s).map(x=>x.o);
   shown=Math.max(LIM,keepY&&history.state&&history.state.n||0);draw(W);save()}
 function draw(W){W=W||words(HQ);const S=HIT.filter(o=>o.k==='s').length,C=HIT.length-S;
-  let h='<p class="hn">「'+esc(HQ)+'」 교재 '+S+'절 · 암기카드 '+C+'장</p>'+(C?'<button class="btn" id="hprac" type="button">🃏 이 카드 '+C+'장만 연습하기</button>':'');
+  let h='<p class="hn">「'+esc(HQ)+'」 교재 '+S+'절 · 암기카드 '+C+'장</p>'+(C?'<button class="btn" id="hprac" type="button">🃏 이 카드 '+C+'장만 보기·듣기</button>':'');
   h+=HIT.slice(0,shown).map((o,i)=>o.k==='s'
     ?'<button class="hi" data-i="'+i+'"><span class="k">교재</span><b>'+esc(o.n)+'</b>'+hl(o.h,W)+'<i>'+esc(o.c)+' · '+snip(o,W)+'</i></button>'
     :'<button class="hi" data-i="'+i+'"><span class="k">카드</span>'+(o.u?'<b>'+esc(o.u)+'</b>':'')+hl(o.h,W)+(o.t?'<i>'+snip(o,W)+'</i>':'')+'</button>').join('');
   if(HIT.length>shown)h+='<button class="btn" id="more" type="button">더 보기 ('+(HIT.length-shown)+')</button>';
   if(!HIT.length)h+='<p class="note">찾은 것이 없습니다. 낱말을 줄이거나 바꿔 보세요.</p>';
-  $('hr').innerHTML=h;const hp=$('hprac');if(hp)hp.onclick=()=>{save();SS('bk:pq',HQ);location.href='/cards#prac'};const m=$('more');if(m)m.onclick=()=>{shown+=LIM;draw();save()}}
+  $('hr').innerHTML=h;const hp=$('hprac');if(hp)hp.onclick=()=>{save();location.href='/bk/cards.html#q='+encodeURIComponent(HQ)};const m=$('more');if(m)m.onclick=()=>{shown+=LIM;draw();save()}}
 $('hr').addEventListener('click',e=>{const b=e.target.closest('.hi');if(!b)return;const o=HIT[+b.dataset.i];save();
   if(o.k==='s'){SS('bk:hl',words(HQ).join(' '));location.href=o.p+'#'+o.id}
   else location.href='/bk/cards.html#go='+encodeURIComponent(o.id)});
@@ -170,42 +166,6 @@ $('cp').onclick=()=>{msg(A.copyExport()?'복사했습니다. 크롬 북마크 UR
 $('imp').onclick=()=>A.importBook();
 $('vs').onclick=()=>A.voiceSettings();
 // 사이트 카드 화면(목록·연습·뒷면)의 뼈대만 복사: 태그·id·class·단추 글. 긴 글(교재 내용)은 글자 수로만 남긴다
-$('cs2').onclick=()=>{const o=$('cso');o.hidden=false;o.textContent='카드 화면을 여는 중…(5초쯤)';
-  const f=document.createElement('iframe');f.style.cssText='position:fixed;left:0;top:0;width:390px;height:800px;opacity:0;pointer-events:none';f.src='/cards#prac';document.body.appendChild(f);
-  const wait=ms=>new Promise(r=>setTimeout(r,ms));
-  f.onload=async()=>{try{await wait(2000);const d=f.contentDocument,W=f.contentWindow,out=[];
-    const T=t=>{t=t.replace(/\s+/g,' ').trim();return !t?'':t.length<=14?JSON.stringify(t):'〈'+t.length+'자〉'};
-    const AT=el=>{let a=el.tagName.toLowerCase();if(el.id)a+='#'+el.id;if(el.classList.length)a+='.'+[...el.classList].join('.');
-      for(const x of el.attributes)if(/^(data-|aria-(pressed|expanded|hidden)|type$|name$|value$|hidden$|disabled$|checked$|href$|role$|for$)/.test(x.name))a+='['+x.name+(x.value&&x.value.length<30?'='+x.value:'')+']';
-      if(el.tagName==='SELECT')a+='{'+[...el.options].slice(0,8).map(o=>o.value+':'+T(o.text)).join(',')+'}';return a};
-    const sk=(el,dep)=>{if(dep>14)return;const k=el.classList;if(k&&(k.contains('bkrow')||k.contains('bkplay')))return;
-      const tg=el.tagName;if(/^(SCRIPT|STYLE|NOSCRIPT|LINK|META)$/.test(tg))return;
-      const kids=[...el.childNodes].filter(n=>n.nodeType===1||(n.nodeType===3&&n.nodeValue.trim()));
-      if(tg==='svg'||tg==='SVG'){out.push(' '.repeat(dep)+'svg');return}
-      const txt=kids.filter(n=>n.nodeType===3).map(n=>T(n.nodeValue)).join(' '),hid=el.hidden||(W.getComputedStyle(el).display==='none');
-      out.push(' '.repeat(dep)+AT(el)+(hid?' (숨김)':'')+(txt?' '+txt:''));
-      const E=kids.filter(n=>n.nodeType===1);E.slice(0,10).forEach(c=>sk(c,dep+1));if(E.length>10)out.push(' '.repeat(dep+1)+'… 그 밖 '+(E.length-10)+'개 같은 꼴')};
-    const btn=t=>[...d.querySelectorAll('button')].find(b=>b.offsetParent&&b.textContent.trim()===t);
-    out.push('## 연습 앞면 '+W.location.hash);sk(d.body,0);
-    const bb=btn('뒷면 보기');if(bb){bb.click();await wait(500);out.push('## 연습 뒷면');const v=d.getElementById('v-prac')||d.body;sk(v,0)}
-    // 연습 화면 코드에서 쓰는 이름들(함수·변수·이벤트)
-    const js=[...d.scripts].map(x=>x.textContent).join('\n');const i=js.indexOf('prac');
-    if(i>=0){const names=new Set();(js.match(/\b(?:function\s+|const\s+|let\s+)([A-Za-z_$][\w$]*)/g)||[]).forEach(x=>names.add(x.split(/\s+/)[1]));out.push('## 코드 이름: '+[...names].slice(0,150).join(' '));
-      out.push('## 키·클릭 처리 줄');(js.match(/[^;{}]{0,60}(addEventListener\(\s*['"](?:click|keydown)['"]|\.onclick\s*=|key\s*===?\s*['"][^'"]+['"])[^;{}]{0,90}/g)||[]).slice(0,40).forEach(x=>out.push(' '+x.replace(/\s+/g,' ').replace(/[가-힣]{6,}/g,m=>'〈'+m.length+'자〉')))}
-    const t=out.join('\n');o.textContent=t;const ok=window.App&&App.copyText?App.copyText(t):false;msg(ok?'복사했습니다('+t.length+'자). Claude 대화창에 길게 눌러 붙여 넣어 주세요.':'아래 글을 길게 눌러 복사해 주세요.')}catch(e){o.textContent='오류: '+e}finally{f.remove()}}};
-const zs=v=>{if(!A.setZoom)return;A.setZoom(v);$('zv').textContent=A.zoom()+'%'};if(A.zoom)$('zv').textContent=A.zoom()+'%';
-$('zm').onclick=()=>zs(A.zoom()-10);$('zp').onclick=()=>zs(A.zoom()+10);$('z0').onclick=()=>zs(100);
-// 카드 데이터의 칸 구조만 짧게 보여 준다(앱 카드 화면을 만들 때 씀)
-$('cs').onclick=async()=>{const o=$('cso');o.hidden=false;o.textContent='읽는 중…';
-  try{const t=await (await fetch('/cards')).text(),i=t.indexOf('{"cards":');let D=null;
-    if(i>=0)try{D=JSON.parse(chunkAt(t,i))}catch(e){}
-    const sh=v=>v===null?'null':Array.isArray(v)?'['+v.length+'] '+sh(v[0]):typeof v==='object'?'{'+Object.keys(v).slice(0,12).join(',')+'}':typeof v==='string'?JSON.stringify(v.replace(/<[^>]*>/g,'¶').slice(0,28)):String(v);
-    const out=[];if(!D){out.push('데이터 못 찾음. 앞부분:',t.slice(Math.max(0,t.indexOf('cards')-80),t.indexOf('cards')+200))}
-    else{out.push('최상위: '+Object.keys(D).join(', '),'카드 수: '+(D.cards||[]).length);
-      for(const k of Object.keys(D)){if(k==='cards')continue;const v=D[k];out.push(k+': '+sh(v))}
-      (D.cards||[]).slice(0,2).forEach((c,n)=>{out.push('── 카드 '+(n+1));const E=Array.isArray(c)?c.map((v,j)=>[j,v]):Object.entries(c);E.forEach(([k,v])=>out.push(' '+k+': '+sh(v)))})}
-    out.push('── 화면 id: '+[...new Set((t.match(/id="[^"]+"/g)||[]).map(x=>x.slice(4,-1)))].slice(0,60).join(' '));
-    o.textContent=out.join('\n')}catch(e){o.textContent='오류: '+e}};
 $('del').onclick=()=>{if(confirm('가져온 교재를 지울까요?\n(암기 표시 기록은 남습니다)')){A.deleteBook();IX=null;building=null;$('hr').innerHTML='';render();msg('지웠습니다.')}};
 window.app={busy:t=>msg(t),done(ok,n){IX=null;building=null;render();msg(ok?'가져왔습니다('+n+'개 파일).':'교재 파일이 아니거나 읽지 못했습니다. 「교재저장」으로 받은 fpe-book.fpe 파일을 고르세요.')}};
 // ── 꼬북이물대포 사진 ──

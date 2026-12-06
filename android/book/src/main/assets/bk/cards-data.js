@@ -72,6 +72,14 @@
       .replace(/&nbsp;/g, ' ').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&'))
       .replace(/\s*,\s*‖/g, '‖').replace(/\s*‖[\s‖]*/g, '‖ ').replace(/^(‖\s*)+|(\s*‖)+\s*$/g, '');
   }
+  // 읽기 문장: 사용자 읽기 규칙(bk/say.js)으로, 읽을 때 처음 한 번 만든다(1083장을 열 때마다 다 만들면 느림)
+  function lazySay(o) {
+    var c = null, mk = function () { if (!c) { try { c = window.BKsay ? [window.BKsay.q(o.q), window.BKsay.a(o.a)] : [o.qs, o.as]; } catch (e) { c = [o.qs, o.as]; } } return c; };
+    var r = [];
+    Object.defineProperty(r, 0, { get: function () { return mk()[0]; }, enumerable: true });
+    Object.defineProperty(r, 1, { get: function () { return mk()[1]; }, enumerable: true });
+    return r;
+  }
   function html(v) {
     if (Array.isArray(v)) return v.map(function (x) { return '<div class="bkli">' + (typeof x === 'string' ? (/<[a-z][^>]*>/i.test(x) ? x : esc(x)) : esc(sv(x))) + '</div>'; }).join('');
     v = String(v == null ? '' : v);
@@ -114,12 +122,12 @@
     // 교재 순서(장·절 번호)대로
     var un = function (u) { var p = u.split('-'); return +p[0] * 1000 + +p[1]; };
     rows.sort(function (a, b) { return un(a.u) - un(b.u); });
-    var B = { D: [], SAY: [], SP: [], PN: [], R: [], UN: [], PCL: {}, PCR: {}, CT: CT, UT: UT, roles: { u: R.u, r: R.r, s: R.s, q: R.q, a: R.a, x: R.x }, memKey: memKey(text) };
+    var B = { D: [], SAY: [], SP: [], TX: [], PN: [], R: [], UN: [], PCL: {}, PCR: {}, CT: CT, UT: UT, roles: { u: R.u, r: R.r, s: R.s, q: R.q, a: R.a, x: R.x }, memKey: memKey(text) };
     var pri = function (s) { return s <= 1 ? 1 : s === 2 ? 2 : 3; };
-    B.PL = { 1: R.s ? '1단계' : '카드', 2: '2단계', 3: maxS > 3 ? '3단계 이상' : '3단계' };
+    B.PL = { 1: R.s ? '1단계' : '카드', 2: '2단계', 3: maxS > 3 ? '3~' + maxS + '단계' : '3단계' };
     rows.forEach(function (o) {
       B.D.push([o.u, o.ut || ('제' + o.ch + '장'), pri(o.s), o.q, o.a, '', '', 0]);
-      B.SAY.push([o.qp, o.ap]); B.SP.push([o.qs, o.as]);
+      B.SAY.push(lazySay(o)); B.SP.push([o.qs, o.as]); B.TX.push([o.qp, o.ap]);
       B.PN.push(o.ch); B.R.push(o.r);
     });
     var chs = [];
@@ -145,6 +153,54 @@
     };
     return B;
   }
+
+  // 사이트 카드 글의 모양(분수·소제목·표 등)을 그대로 보이게: 사이트 /cards 의 CSS 가운데 카드 글이 쓰는 이름의 규칙만 가져와
+  // 카드 답·질문 안으로 좁혀 넣는다. 색은 짙거나 옅은 색(글자·바탕)은 버리고(어둡게·밝게 화면 둘 다 보이게) 눈에 띄는 색만 남긴다.
+  function siteCss(text, B) {
+    var used = {};
+    B.D.forEach(function (d) { (d[3] + d[4]).replace(/class="([^"]+)"/g, function (m, c) { c.split(/\s+/).forEach(function (k) { if (k) used[k] = 1; }); }); });
+    delete used.bkli; delete used.bkx;
+    if (!Object.keys(used).length) return '';
+    var css = [];
+    text.replace(/<style[^>]*>([\s\S]*?)<\/style>/gi, function (m, c) { css.push(c); });
+    text.replace(/<link[^>]+rel=["']?stylesheet[^>]*>/gi, function (m) {
+      var h = /href=["']?([^"' >]+)/.exec(m); if (!h) return;
+      try { var x = new XMLHttpRequest(); x.open('GET', h[1], false); x.send(); if (x.status === 200) css.push(x.responseText); } catch (e) {}
+    });
+    if (!css.length || typeof CSSStyleSheet === 'undefined') return '';
+    var sh = new CSSStyleSheet(), vars = {};
+    try { sh.replaceSync(css.join('\n')); } catch (e) { return ''; }
+    var all = [];
+    (function walk(R) { for (var i = 0; i < R.length; i++) { var r = R[i]; if (r.cssRules && !r.selectorText) { if (!r.media || !/print/.test(r.media.mediaText)) walk(r.cssRules); } else if (r.selectorText) all.push(r); } })(sh.cssRules);
+    all.forEach(function (r) { if (/^(:root|html|body)$/.test(r.selectorText.trim())) for (var i = 0; i < r.style.length; i++) { var n = r.style[i]; if (n.indexOf('--') === 0) vars[n] = r.style.getPropertyValue(n).trim(); } });
+    var rv = function (v) { for (var k = 0; k < 5 && /var\(/.test(v); k++) v = v.replace(/var\((--[\w-]+)\s*(?:,\s*([^()]*))?\)/g, function (m, n, f) { return vars[n] || f || ''; }); return v; };
+    var lum = function (c) {
+      var m = /rgba?\(\s*(\d+)[ ,]+(\d+)[ ,]+(\d+)/.exec(c), h = /#([0-9a-f]{3,8})\b/i.exec(c), r, g, b;
+      if (m) { r = +m[1]; g = +m[2]; b = +m[3]; } else if (h) { var x = h[1]; if (x.length < 6) x = x.split('').map(function (q) { return q + q; }).join(''); r = parseInt(x.substr(0, 2), 16); g = parseInt(x.substr(2, 2), 16); b = parseInt(x.substr(4, 2), 16); } else return -1;
+      var sat = Math.max(r, g, b) - Math.min(r, g, b); return sat > 60 ? 0.5 : (0.299 * r + 0.587 * g + 0.114 * b) / 255;
+    };
+    var KEEP = /^(display|flex|flex-direction|flex-wrap|align-items|justify-content|gap|vertical-align|text-align|font-size|font-weight|font-style|font-family|line-height|letter-spacing|white-space|word-break|padding|padding-\w+|margin|margin-\w+|width|min-width|max-width|height|position|top|bottom|left|right|transform|border(-\w+)*|border-collapse|border-spacing|overflow(-x)?|list-style(-type)?|text-decoration|color|opacity)$/;
+    var out = [];
+    all.forEach(function (r) {
+      var sel = r.selectorText.split(',').map(function (x) { return x.trim(); }).filter(function (x) {
+        var c = x.match(/\.[\w-]+/g); return c && c.every(function (k) { return used[k.slice(1)]; }) && !/^(html|body|:root)/.test(x);
+      });
+      if (!sel.length) return;
+      var dec = [];
+      var src = r.cssText.slice(r.cssText.indexOf('{') + 1, r.cssText.lastIndexOf('}'));
+      src.split(/;(?![^(]*\))/).forEach(function (dl) {
+        var c = dl.indexOf(':'); if (c < 0) return;
+        var n = dl.slice(0, c).trim().toLowerCase(), v = rv(dl.slice(c + 1).replace(/!important/i, '').trim());
+        if (!KEEP.test(n) || !v) return;
+        if (/color$/.test(n) || /^border(-(top|bottom|left|right))?$/.test(n)) {
+          var L = lum(v); if (L >= 0 && (L < 0.25 || L > 0.8)) { if (/color$/.test(n)) return; v = v.replace(/#[0-9a-f]{3,8}\b|rgba?\([^)]*\)/i, 'currentColor'); }
+        }
+        dec.push(n + ':' + v);
+      });
+      if (dec.length) out.push(sel.map(function (x) { return '.card .a ' + x + ',.card .q ' + x + ',.hi ' + x; }).join(',') + '{' + dec.join(';') + '}');
+    });
+    return out.join('\n');
+  }
   window.BKconv = BKconv;
 
   // cards.html: 바로 읽어 BK 를 만든다(이 화면은 데이터가 있어야 그릴 수 있으므로 기다려서 읽음)
@@ -152,7 +208,7 @@
     var B = null, why = '';
     try {
       var x = new XMLHttpRequest(); x.open('GET', '/cards', false); x.send();
-      if (x.status === 200) B = BKconv(x.responseText); else why = '가져온 교재가 없습니다';
+      if (x.status === 200) { B = BKconv(x.responseText); try { if (B && B.D && B.D.length) B.css = siteCss(x.responseText, B); } catch (e) {} } else why = '가져온 교재가 없습니다';
     } catch (e) { why = String(e); }
     if (!B || B.error || !B.D.length) {
       why = why || (B && B.error) || '카드가 0장입니다';
@@ -170,8 +226,9 @@
       var s = document.getElementById('bksub');
       if (s) s.textContent = B.error ? '카드를 읽지 못했습니다: ' + B.error : '웹 교재 암기카드 · ' + B.RANGE + ' · 카드 ' + B.D.length.toLocaleString() + '장';
       var st = document.createElement('style');
-      st.textContent = '.bkli{padding:4px 0;border-bottom:1px dashed var(--line)}.bkli:last-child{border-bottom:0}.bkx{margin-top:8px;padding-top:6px;border-top:1px solid var(--line);color:var(--muted);font-size:.95em}';
+      st.textContent = '.card .a table,.hi table{border-collapse:collapse;margin:6px 0;font-size:.95em;max-width:100%}.card .a th,.card .a td,.hi th,.hi td{border:1px solid var(--line);padding:3px 8px;text-align:center}\n' + (B.css || '') + '\n.bkli{padding:4px 0;border-bottom:1px dashed var(--line)}.bkli:last-child{border-bottom:0}.bkx{margin-top:8px;padding-top:6px;border-top:1px solid var(--line);color:var(--muted);font-size:.95em}';
       document.head.appendChild(st);
+      document.querySelectorAll('.rc[data-p="3"]').forEach(function (b) { if (B.PL && B.PL[3]) b.textContent = B.PL[3]; });
       if (!B.R || !B.PL || B.PL[1] === '카드') document.querySelectorAll('.rc').forEach(function (b) { if (b.dataset.p !== '1') b.hidden = true; else b.textContent = '전체'; });
     });
   }

@@ -40,7 +40,7 @@ def rep(a, b, n=1):
     t = t.replace(a, b)
 
 rep('<title>하권 단답</title>', '<title>암기카드 · 정리된 소방기술사</title>')
-rep('<script>\nconst D=BK.D;', '<script src="/bk/cards-data.js"></script>\n<script>\nconst D=BK.D;')
+rep('<script>\nconst D=BK.D;', '<script src="/bk/say.js"></script>\n<script src="/bk/cards-data.js"></script>\n<script>\nconst D=BK.D;')
 t, n = re.subn(r'<h1 class="hh">[^<]*</h1><p class="sub sm">[^<]*</p>',
               '<h1 class="hh">정리된 소방기술사</h1><p class="sub sm" id="bksub">암기카드</p>', t); need(n == 1, 'h1')
 rep('<button class="btn" id="htheme"', '<a class="btn" href="/start.html" style="margin:8px 6px 0 0;display:inline-block;text-decoration:none">⌂ 교재 홈</a><button class="btn" id="htheme"')

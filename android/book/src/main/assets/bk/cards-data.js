@@ -223,6 +223,26 @@
       localStorage.setItem(k, JSON.stringify(Object.keys(set)));
     } catch (e) {}
     window.BK = B;
+    // 카드의 「교재 ↗」를 누르고 갔다가 뒤로 오면: 그 카드를 펼친 채로, 누를 때 보던 자리 그대로 보여 주고 잠깐 테를 두른다
+    document.addEventListener('click', function (e) {
+      var a = e.target.closest && e.target.closest('#list .card a[href^="/ch/"], .hi a[href^="/ch/"]'); if (!a) return;
+      var c = a.closest('.card'); if (!c) return; var an = c.querySelector('.a');
+      try { sessionStorage.setItem('bk:ret', JSON.stringify({ id: c.dataset.id, off: c.getBoundingClientRect().top, open: !!(an && !an.hidden) })); } catch (x) {}
+    }, true);
+    function ret() {
+      var r = null; try { r = JSON.parse(sessionStorage.getItem('bk:ret') || 'null'); sessionStorage.removeItem('bk:ret'); } catch (x) {}
+      if (!r || !r.id) return;
+      var mv = false; ['touchstart', 'wheel', 'keydown', 'mousedown'].forEach(function (ev) { addEventListener(ev, function () { mv = true; }, { passive: true, once: true }); });
+      var go = function () {
+        if (mv) return null;
+        var c = [].filter.call(document.querySelectorAll('#list .card'), function (x) { return x.dataset.id === r.id; })[0]; if (!c) return null;
+        var an = c.querySelector('.a'); if (r.open && an && an.hidden) c.querySelector('.q').click();
+        scrollTo(0, Math.max(0, c.getBoundingClientRect().top + scrollY - r.off)); return c;
+      };
+      setTimeout(function () { var c = go(); if (!c) return; c.classList.add('flash'); setTimeout(function () { c.classList.remove('flash'); }, 1800); setTimeout(go, 300); }, 650);
+    }
+    addEventListener('load', ret);
+    addEventListener('pageshow', function (e) { if (e.persisted) ret(); });
     addEventListener('DOMContentLoaded', function () {
       var s = document.getElementById('bksub');
       if (s) s.textContent = B.error ? '카드를 읽지 못했습니다: ' + B.error : '웹 교재 암기카드 · ' + B.RANGE + ' · 카드 ' + B.D.length.toLocaleString() + '장';

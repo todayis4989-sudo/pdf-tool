@@ -82,5 +82,13 @@ t = re.sub(r'placeholder="카드 검색 \(쪽은 p\d+\)"', 'placeholder="카드 
 t = re.sub(r'placeholder="검색 \(예: [^"]*\)"', 'placeholder="검색 (예: 연소범위)"', t)
 need('base64,' not in t, '그림 남음')
 need(len(t) < 400000, '너무 큼 ' + str(len(t)))
+
+# 외움 숫자를 누르면 외운 카드만 보기(다시 누르면 전체) — 2026-12-06 사용자 요청
+rep('hideDone=false, order=', 'hideDone=false, onlyDone=false, order=')
+rep('if(hideDone&&done.has(ID[i]))continue;', 'if(hideDone&&done.has(ID[i]))continue; if(onlyDone&&!done.has(ID[i]))continue;')
+rep("document.getElementById('count').textContent=n+'문항 · 외움 '+(CUR?ID.reduce((s,x,j)=>s+(PN[j]===CUR&&done.has(x)?1:0),0):done.size);", "{const ce=document.getElementById('count'),dn=(CUR?ID.reduce((s,x,j)=>s+(PN[j]===CUR&&done.has(x)?1:0),0):done.size);ce.textContent=onlyDone?'외운 카드 '+n+'장만 ✕':n+'문항 · 외움 '+dn;ce.classList.toggle('on',onlyDone);ce.title=onlyDone?'누르면 전체 카드':'누르면 외운 카드만';}")
+rep("getElementById('hide').onclick=e=>{hideDone=!hideDone;", "getElementById('count').onclick=()=>{onlyDone=!onlyDone;if(onlyDone&&hideDone){hideDone=false;document.getElementById('hide').textContent='외운 것 숨기기'}render();{const tb=document.querySelector('.tts');if(tb)scrollTo(0,Math.min(scrollY,tb.getBoundingClientRect().top+scrollY))}};\ndocument.getElementById('hide').onclick=e=>{if(!hideDone&&onlyDone)onlyDone=false;hideDone=!hideDone;")
+rep("unit='';setOpts();sel.value='';", "unit='';onlyDone=false;setOpts();sel.value='';")
+rep('.count{font-family:var(--f-mono);font-size:12px;color:var(--muted);margin-left:auto;font-variant-numeric:tabular-nums}', '.count{font-family:var(--f-mono);font-size:12px;color:var(--muted);margin-left:auto;font-variant-numeric:tabular-nums;cursor:pointer;padding:5px 9px;border:1px solid var(--line);border-radius:999px;-webkit-tap-highlight-color:transparent}.count.on{color:var(--blue);border-color:var(--blue);font-weight:700}')
 open(out, 'w', encoding='utf-8').write(t)
 print('ok', len(t))

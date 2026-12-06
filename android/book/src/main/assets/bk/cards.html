@@ -28,7 +28,7 @@ h1{font-size:19px;margin:0 0 2px;text-wrap:balance}
 select,.btn{font:inherit;font-size:13px;border:1px solid var(--line);background:var(--surface);color:var(--fg);border-radius:8px;padding:7px 10px;min-width:0}
 select{flex:1 1 180px;max-width:100%}
 .btn{cursor:pointer}
-.count{font-family:var(--f-mono);font-size:12px;color:var(--muted);margin-left:auto;font-variant-numeric:tabular-nums}
+.count{font-family:var(--f-mono);font-size:12px;color:var(--muted);margin-left:auto;font-variant-numeric:tabular-nums;cursor:pointer;padding:5px 9px;border:1px solid var(--line);border-radius:999px;-webkit-tap-highlight-color:transparent}.count.on{color:var(--blue);border-color:var(--blue);font-weight:700}
 button:focus-visible,select:focus-visible,.q:focus-visible{outline:2px solid var(--blue);outline-offset:2px}
 .unit{margin:18px 0 6px;font-size:13px;font-weight:700;color:var(--muted);display:flex;gap:8px;align-items:baseline;flex-wrap:wrap}
 .tag{font-size:11px;font-weight:700;padding:1px 7px;border-radius:999px}
@@ -290,7 +290,7 @@ pgl=function(u){return BK.link(u)};
 const hasW0=hasW;hasW=function(i,w){if(w==='p'||w==='p.'||w==='쪽')return true;const m=/^p\.?(\d+)$/.exec(w)||/^(\d+)(?:쪽|p)$/.exec(w);if(m)return hasP(i,+m[1]);if(/^\d+$/.test(w)&&hasP(i,+w))return true;return hasW0(i,w)};
 const UPN=new Map();D.forEach((d,i)=>{if(!UPN.has(d[0]))UPN.set(d[0],PN[i])});
 let sq=[];
-let pri=0, unit='', shuffled=false, allOpen=false, hideDone=false, order=D.map((_,i)=>i);
+let pri=0, unit='', shuffled=false, allOpen=false, hideDone=false, onlyDone=false, order=D.map((_,i)=>i);
 const ID=D.map(d=>d[0]+'|'+d[3].replace(/<[^>]*>/g,''));
 let done=new Set();try{const v=localStorage.getItem('fc_bk_done');if(v!==null)done=new Set(JSON.parse(v));else{TAGS.forEach(t=>{try{const o=localStorage.getItem(t);if(o)JSON.parse(o).forEach(x=>done.add(x))}catch(e){}});if(done.size)localStorage.setItem('fc_bk_done',JSON.stringify([...done]))}}catch(e){}
 const save=()=>{try{localStorage.setItem('fc_bk_done',JSON.stringify([...done]))}catch(e){}BK.saveMem(done,ID)};
@@ -308,7 +308,7 @@ function render(){
   const L=document.getElementById('list'); L.innerHTML='';
   let n=0,last=null,frag=document.createDocumentFragment();
   for(const i of order){const d=D[i];
-    if(!PS.includes(d[2]))continue; if(sq.length&&!sq.every(w=>hasW(i,w)))continue; if(CUR&&PN[i]!==CUR)continue;if(unit&&d[0]!==unit)continue; if(hideDone&&done.has(ID[i]))continue;
+    if(!PS.includes(d[2]))continue; if(sq.length&&!sq.every(w=>hasW(i,w)))continue; if(CUR&&PN[i]!==CUR)continue;if(unit&&d[0]!==unit)continue; if(hideDone&&done.has(ID[i]))continue; if(onlyDone&&!done.has(ID[i]))continue;
     if(!shuffled&&d[0]!==last){last=d[0];const h=document.createElement('div');h.className='unit';
       h.innerHTML=`<span>${d[0]} ${esc(d[1])}</span><span class="tag t${d[2]}">${BK.PL[d[2]]}</span>`;frag.appendChild(h);}
     n++;
@@ -325,14 +325,15 @@ function render(){
   }
   L.appendChild(frag);
   if(!n)L.innerHTML='<p class="empty">조건에 맞는 카드가 없습니다.</p>';
-  document.getElementById('count').textContent=n+'문항 · 외움 '+(CUR?ID.reduce((s,x,j)=>s+(PN[j]===CUR&&done.has(x)?1:0),0):done.size);
+  {const ce=document.getElementById('count'),dn=(CUR?ID.reduce((s,x,j)=>s+(PN[j]===CUR&&done.has(x)?1:0),0):done.size);ce.textContent=onlyDone?'외운 카드 '+n+'장만 ✕':n+'문항 · 외움 '+dn;ce.classList.toggle('on',onlyDone);ce.title=onlyDone?'누르면 전체 카드':'누르면 외운 카드만';}
   if(allOpen)typeset(L);
 }
 sel.onchange=()=>{unit=sel.value;render()};
 document.getElementById('q').oninput=e=>{sq=e.target.value.toLowerCase().split(/\s+/).filter(Boolean);render()};
 document.getElementById('shuf').onclick=e=>{shuffled=!shuffled;order=D.map((_,i)=>i);if(shuffled)for(let i=order.length-1;i>0;i--){const j=Math.floor(Math.random()*(i+1));[order[i],order[j]]=[order[j],order[i]]}e.target.textContent=shuffled?'원래 순서':'섞기';render()};
 document.getElementById('open').onclick=e=>{allOpen=!allOpen;e.target.textContent=allOpen?'모두 접기':'모두 펼치기';render()};
-document.getElementById('hide').onclick=e=>{hideDone=!hideDone;e.target.textContent=hideDone?'외운 것 보이기':'외운 것 숨기기';render()};
+document.getElementById('count').onclick=()=>{onlyDone=!onlyDone;if(onlyDone&&hideDone){hideDone=false;document.getElementById('hide').textContent='외운 것 숨기기'}render();{const tb=document.querySelector('.tts');if(tb)scrollTo(0,Math.min(scrollY,tb.getBoundingClientRect().top+scrollY))}};
+document.getElementById('hide').onclick=e=>{if(!hideDone&&onlyDone)onlyDone=false;hideDone=!hideDone;e.target.textContent=hideDone?'외운 것 보이기':'외운 것 숨기기';render()};
 const TH=['auto','dark','light'],THN={auto:'자동',dark:'어둡게',light:'밝게'};let th='auto';try{th=localStorage.getItem('fc_theme')||'auto'}catch(e){}
 const applyTh=()=>{if(th==='auto')delete document.documentElement.dataset.theme;else document.documentElement.dataset.theme=th;document.getElementById('theme').textContent='화면: '+THN[th]};
 document.getElementById('theme').onclick=()=>{th=TH[(TH.indexOf(th)+1)%3];try{localStorage.setItem('fc_theme',th)}catch(e){}applyTh()};applyTh();
@@ -440,7 +441,7 @@ function openView(o,push){
  vs.textContent=o.rand?RANGE+' '+D.length+'장을 섞어서':CUR?VOL+' '+PCL[CUR]+(PCR[CUR]?' · '+PCR[CUR]:'')+' · '+u[2]+'장'+(u[4]?' · '+u[4]:''):VOL+' '+RANGE+' · '+D.length+'장';
  document.title=(o.rand?'전체 랜덤':CUR?PCL[CUR]:'전체')+' · '+TITLE;
  const q=document.getElementById('q');q.value=o.q||'';{const q2=document.querySelector('.sq2 input');if(q2)q2.value=q.value}sq=(o.q||'').toLowerCase().split(/\s+/).filter(Boolean);
- unit='';setOpts();sel.value='';
+ unit='';onlyDone=false;setOpts();sel.value='';
  shuffled=!!o.rand;order=D.map((_,i)=>i);if(shuffled)for(let i=order.length-1;i>0;i--){const j=Math.floor(Math.random()*(i+1));[order[i],order[j]]=[order[j],order[i]]}
  document.getElementById('shuf').textContent=shuffled?'원래 순서':'섞기';allOpen=false;document.getElementById('open').textContent='모두 펼치기';
  if(o.id&&IDX.has(o.id)){const i=IDX.get(o.id),p=D[i][2];

@@ -269,6 +269,30 @@
     location.replace('/bk/cards.html' + to);
     return;
   }
+  // 카드에서 「교재 ○-○ ↗」로 왔을 때: 그 절의 제목이 위 막대에 가리지 않고 맨 위에 보이게 맞추고, 잠깐 테를 둘러 어디인지 보이게
+  if (/^\/ch\//.test(location.pathname) && /^#u\d/.test(location.hash)) (function () {
+    var id = decodeURIComponent(location.hash.slice(1)), mv = false, box = null, n = 0;
+    ['touchstart', 'wheel', 'keydown', 'mousedown'].forEach(function (ev) { addEventListener(ev, function () { mv = true; }, { passive: true, once: true }); });
+    try { history.scrollRestoration = 'manual'; } catch (e) {}
+    function pinned(e) { for (; e && e !== document.body; e = e.parentElement) { var p = getComputedStyle(e).position; if (p === 'fixed' || p === 'sticky') return true; } return false; }
+    function hdr() { var w = innerWidth / 2, b = 0; for (var y = 1; y < innerHeight * 0.45; y += 4) { var e = document.elementFromPoint(w, y); if (e && pinned(e)) b = y; else if (b) break; } return b; }
+    function target() {
+      var el = document.getElementById(id); if (!el) return null;
+      var t = el, top = el.getBoundingClientRect().top;
+      while (t.parentElement && t.parentElement !== document.body && top - t.parentElement.getBoundingClientRect().top < 90 && !pinned(t.parentElement)) t = t.parentElement;
+      return t;
+    }
+    function go() {
+      if (mv) return; var t = target(); if (!t) return;
+      scrollTo(0, Math.max(0, t.getBoundingClientRect().top + scrollY - 2));
+      var h = hdr(); if (h) scrollTo(0, Math.max(0, t.getBoundingClientRect().top + scrollY - h - 8));
+      if (!box) { box = t; var o = t.style.outline, f = t.style.outlineOffset; t.style.transition = 'outline-color .6s'; t.style.outline = '3px solid #5b8def'; t.style.outlineOffset = '4px';
+        setTimeout(function () { t.style.outline = o; t.style.outlineOffset = f; }, 1800); }
+    }
+    [0, 200, 600, 1200].forEach(function (ms) { setTimeout(function () { if (document.readyState !== 'loading') go(); else addEventListener('DOMContentLoaded', go, { once: true }); }, ms); });
+    addEventListener('load', function () { setTimeout(go, 50); }, { once: true });
+  })();
+
   addEventListener('DOMContentLoaded', function () {
     var css = document.createElement('style');
     css.textContent = 'mark.bkhl{background:#f5a623;color:#0b1220;border-radius:2px;padding:0 1px}'

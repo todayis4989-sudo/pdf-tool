@@ -66,6 +66,12 @@
     R.K = K; R.N = N;
     return R;
   }
+  // 읽기용 글: 줄·항목 끝마다 ‖ (읽을 때 1초 쉼), 표 칸은 쉼표
+  function spk(h) {
+    return norm(String(h || '').replace(/<(script|style)[\s\S]*?<\/\1>/gi, ' ').replace(/<br\s*\/?>/gi, '‖ ').replace(/<\/(div|p|li|tr|h\d|dt|dd)>/gi, '‖ ').replace(/<\/t[dh]>/gi, ', ').replace(/<[^>]*>/g, ' ')
+      .replace(/&nbsp;/g, ' ').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&'))
+      .replace(/\s*,\s*‖/g, '‖').replace(/\s*‖[\s‖]*/g, '‖ ').replace(/^(‖\s*)+|(\s*‖)+\s*$/g, '');
+  }
   function html(v) {
     if (Array.isArray(v)) return v.map(function (x) { return '<div class="bkli">' + (typeof x === 'string' ? (/<[a-z][^>]*>/i.test(x) ? x : esc(x)) : esc(sv(x))) + '</div>'; }).join('');
     v = String(v == null ? '' : v);
@@ -103,17 +109,17 @@
       if (s > maxS) maxS = s;
       var qh = html(c[R.q]), ah = R.a ? html(c[R.a]) : '';
       var ex = (R.x || []).map(function (k) { var v = c[k]; return v === '' || v == null || (Array.isArray(v) && !v.length) ? '' : '<div class="bkx">' + html(v) + '</div>'; }).join('');
-      rows.push({ u: u, ch: ch, ut: UT[u] || '', s: s, q: qh, a: ah + ex, r: R.r ? c[R.r] : i, qp: strip(sv(c[R.q])), ap: strip((R.a ? sv(c[R.a]) : '') + ' ' + (R.x || []).map(function (k) { return sv(c[k]); }).join(' ')) });
+      rows.push({ u: u, ch: ch, ut: UT[u] || '', s: s, q: qh, a: ah + ex, qs: spk(qh), as: spk(ah + ex), r: R.r ? c[R.r] : i, qp: strip(sv(c[R.q])), ap: strip((R.a ? sv(c[R.a]) : '') + ' ' + (R.x || []).map(function (k) { return sv(c[k]); }).join(' ')) });
     });
     // 교재 순서(장·절 번호)대로
     var un = function (u) { var p = u.split('-'); return +p[0] * 1000 + +p[1]; };
     rows.sort(function (a, b) { return un(a.u) - un(b.u); });
-    var B = { D: [], SAY: [], PN: [], R: [], UN: [], PCL: {}, PCR: {}, CT: CT, UT: UT, roles: { u: R.u, r: R.r, s: R.s, q: R.q, a: R.a, x: R.x }, memKey: memKey(text) };
+    var B = { D: [], SAY: [], SP: [], PN: [], R: [], UN: [], PCL: {}, PCR: {}, CT: CT, UT: UT, roles: { u: R.u, r: R.r, s: R.s, q: R.q, a: R.a, x: R.x }, memKey: memKey(text) };
     var pri = function (s) { return s <= 1 ? 1 : s === 2 ? 2 : 3; };
     B.PL = { 1: R.s ? '1단계' : '카드', 2: '2단계', 3: maxS > 3 ? '3단계 이상' : '3단계' };
     rows.forEach(function (o) {
       B.D.push([o.u, o.ut || ('제' + o.ch + '장'), pri(o.s), o.q, o.a, '', '', 0]);
-      B.SAY.push([o.qp, o.ap]);
+      B.SAY.push([o.qp, o.ap]); B.SP.push([o.qs, o.as]);
       B.PN.push(o.ch); B.R.push(o.r);
     });
     var chs = [];

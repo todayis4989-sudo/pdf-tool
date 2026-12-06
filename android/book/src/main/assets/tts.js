@@ -262,6 +262,43 @@
       });
     });
   }
+  /* ── 카드 읽기 규칙(하권 단답카드와 같게) ──
+   * 문장(. ? 뒤)마다 끊어 0.5초, 항목(‖)마다 1초, 「및」 뒤 0.3초 쉼.
+   * 질문 → 답 사이, 다음 카드 사이 간격은 「간격」(넉넉 2·3초 / 보통 1·2초), 속도는 「속도」 */
+  var RD = { gen: 0, tm: 0, busy: false };
+  function rdRate() { return +(LS('bk:rate') || 1) || 1; }
+  function rdGap(i) { var G = LS('bk:gap') === '1' ? [1000, 1000, 2000] : [2000, 1500, 3000]; return G[i]; }
+  function rdStop() { RD.gen++; RD.busy = false; clearTimeout(RD.tm); if (window.speechSynthesis) speechSynthesis.cancel(); }
+  function rdWait(ms, f) { var g = RD.gen; RD.tm = setTimeout(function () { if (g === RD.gen) f(); }, ms); }
+  function rdPrep(t) {
+    return String(t || '').replace(/[①-⑳]/g, '‖ ').replace(/[·•▶▼↗※→]/g, ' ').replace(/([가-힣0-9])\s*및\s+/g, '$1 및¦ ')
+      .replace(/\s+/g, ' ').trim();
+  }
+  function rdSay(t, cb) {
+    var g = RD.gen, P = rdPrep(t).split(/(?<=[.?!‖¦])\s+|(?<=‖)/).filter(function (x) { return x.trim(); }), j = 0;
+    RD.busy = true;
+    var nx = function () {
+      if (g !== RD.gen) return;
+      if (j >= P.length) { RD.busy = false; if (cb) cb(); return; }
+      var x = P[j++].trim(), lg = /‖$/.test(x), sh = /¦$/.test(x), y = x.replace(/[‖¦]+$/, '').trim();
+      if (!y) { rdWait(lg ? 1000 : 0, nx); return; }
+      var u = new SpeechSynthesisUtterance(y), dn = false; u.lang = 'ko-KR'; u.rate = rdRate();
+      u.onend = u.onerror = function () { if (dn) return; dn = true; if (g !== RD.gen) return; if (j < P.length) rdWait(lg ? 1000 : sh ? 300 : 500, nx); else nx(); };
+      speechSynthesis.speak(u);
+    };
+    nx();
+  }
+  // 속도·간격 고르기(두 화면이 같은 값을 쓴다)
+  function rdCtl() {
+    var d = document.createElement('span'); d.className = 'bkrdc';
+    d.innerHTML = '<select class="bkrt" title="읽기 속도">' + [0.7, 0.8, 0.9, 1, 1.1, 1.2, 1.3, 1.5].map(function (v) { return '<option value="' + v + '">속도 ' + v.toFixed(1) + '</option>'; }).join('') + '</select><select class="bkgp" title="쉬는 간격"><option value="0">간격 넉넉</option><option value="1">간격 보통</option></select>';
+    var r = d.querySelector('.bkrt'), q = d.querySelector('.bkgp');
+    r.value = String(rdRate()); if (!r.value) r.value = '1'; q.value = LS('bk:gap') === '1' ? '1' : '0';
+    r.onchange = function () { LS('bk:rate', r.value); }; q.onchange = function () { LS('bk:gap', q.value); };
+    return d;
+  }
+  var spOf = function (B, i, w) { return (B.SP ? B.SP[i] : B.SAY[i])[w === 'q' ? 0 : 1]; };
+
   /* 사이트 카드 자료: 한 번만 읽어 여러 곳에서 쓴다 */
   var BKD = null, BKW = null;
   function withB(f) {
@@ -291,7 +328,6 @@
       }
     return best;
   }
-  var clean = function (t) { return String(t || '').replace(/[①-⑩]/g, ' ').replace(/[·•▶▼↗]/g, ' '); };
 
   /* ── 암기카드 전체 목록(/cards): 단계 칸 누르면 그 단계만, 교재 순서(1-1부터)로 정렬, 카드마다 🔊 문제·답, 연속 듣기 ── */
   function cardsList() {
@@ -345,7 +381,7 @@
       A.forEach(function (li) {
         if (li.querySelector('.bkrw')) return;
         var d = document.createElement('div'); d.className = 'bkrw';
-        d.innerHTML = '<button type="button" data-w="q">🔊 문제</button><button type="button" data-w="a">🔊 답</button><button type="button" data-w="go">▶ 여기부터 연속</button>';
+        d.innerHTML = '<button type="button" data-w="qa">🔊 문제·답</button><button type="button" data-w="go">▶ 여기부터 연속</button>';
         li.appendChild(d);
       });
       if (mo) mo.takeRecords(); mine = false;
@@ -357,7 +393,7 @@
     // 3) 읽기
     function textOf(li, w) {
       var i = cardOf(B, li.textContent);
-      if (i >= 0) return B.SAY[i][w === 'q' ? 0 : 1];
+      if (i >= 0) return spOf(B, i, w);
       if (w === 'a') return ''; // 목록에는 답이 없을 수 있음
       var c = li.cloneNode(true), X = c.querySelectorAll('.bkrw,button,label,input'); for (var k = 0; k < X.length; k++) X[k].remove();
       return norm(c.textContent).replace(/^\d+\s*/, '').replace(/\d{1,2}-\d{1,3}/, '');
@@ -367,23 +403,17 @@
     bar.innerHTML = '<span class="bkpn">1-1부터 교재 순서</span><button type="button" class="bkauto">▶ 연속 듣기</button>';
     R.parentNode.insertBefore(bar, R);
     function mark(li) { if (now) now.classList.remove('bknow'); now = li; if (li) { li.classList.add('bknow'); li.scrollIntoView({ block: 'center', behavior: 'smooth' }); } }
-    function sp(t, done) {
-      var g = ag, u = new SpeechSynthesisUtterance(clean(t)); u.lang = 'ko-KR';
-      u.onend = function () { if (g === ag) done(); };
-      u.onerror = function () { if (g === ag) stop(); };
-      speechSynthesis.speak(u);
-    }
-    function stop() { auto = false; ag++; one = ''; clearTimeout(at); speechSynthesis.cancel(); mark(null); var b = bar.querySelector('.bkauto'); b.textContent = '▶ 연속 듣기'; b.classList.remove('on'); }
+    bar.insertBefore(rdCtl(), bar.querySelector('.bkauto'));
+    function stop() { auto = false; one = ''; rdStop(); mark(null); var Q = R.querySelectorAll('.bkrw [data-w=qa].on'); for (var z = 0; z < Q.length; z++) { Q[z].classList.remove('on'); Q[z].textContent = '🔊 문제·답'; } var b = bar.querySelector('.bkauto'); b.textContent = '▶ 연속 듣기'; b.classList.remove('on'); }
     function play(li) {
       if (!auto || !li) { stop(); return; }
-      var g = ++ag; speechSynthesis.cancel(); mark(li);
-      sp('문제. ' + textOf(li, 'q'), function () {
+      rdStop(); mark(li);
+      rdSay(textOf(li, 'q'), function () {
         var a = textOf(li, 'a');
-        at = setTimeout(function () {
-          if (g !== ag) return;
-          var nx = function () { at = setTimeout(function () { if (g === ag) play(nextLi(li)); }, 900); };
-          if (a) sp('답. ' + a, nx); else nx();
-        }, 1500);
+        rdWait(rdGap(0), function () {
+          var nx = function () { rdWait(rdGap(2), function () { play(nextLi(li)); }); };
+          if (a) rdSay(a, nx); else nx();
+        });
       });
     }
     function nextLi(li) { for (var n = li.nextElementSibling; n; n = n.nextElementSibling) if (n.offsetParent) return n; return null; }
@@ -395,10 +425,10 @@
       var li = b.closest('.bkrw').parentNode, w = b.getAttribute('data-w');
       if (w === 'go') { start(li); return; }
       var k = w + '|' + key(li) + '|' + [].indexOf.call(R.children, li);
-      if (one === k && speechSynthesis.speaking) { stop(); return; }
-      stop(); one = k; mark(li);
-      var t = textOf(li, w); if (!t) { one = ''; mark(null); return; }
-      var g = ag; sp(t, function () { if (g === ag) { one = ''; mark(null); } });
+      if (one === k) { stop(); return; }
+      stop(); one = k; mark(li); b.classList.add('on'); b.textContent = '■ 멈춤';
+      var fin = function () { if (one === k) stop(); };
+      rdSay(textOf(li, 'q'), function () { var a = textOf(li, 'a'); if (!a) return fin(); rdWait(rdGap(0), function () { rdSay(a, fin); }); });
     }, true);
   }
 
@@ -471,7 +501,7 @@
     // 앞면이 맞지 않는 카드면 건너뛰기
     function check() {
       if (prev >= 0 || !pq || run.done || !V.offsetParent || !isFront()) { S.style.visibility = ''; return; }
-      var i = which(), key = i >= 0 ? 'i' + i : ns(S.textContent);
+      var i = which(), key = i >= 0 ? 'i' + i : fkey();
       if (hit(i, S.textContent)) { run = { seen: {}, n: 0 }; S.style.visibility = ''; count(); return; }
       if (run.seen[key] || run.n > 3000) {
         S.style.visibility = ''; run = { seen: {}, n: 0, done: true };
@@ -486,6 +516,7 @@
       setTimeout(check, 30); // 사이트가 늦게 그릴 때
     }
     // 뒷면에서 답 부분 찾기: 앞면에 보이던 글이 아닌 덩어리(단추 줄은 빼고)
+    function fkey() { var c = S.cloneNode(true), X = c.querySelectorAll('.bktool,.bknav,.bkhint'); for (var k = 0; k < X.length; k++) X[k].remove(); return ns(c.textContent); }
     function frontTexts() {
       var o = {}, L = S.querySelectorAll('*');
       for (var i = 0; i < L.length; i++) if (L[i].offsetParent || L[i] === S) { var t = norm(L[i].textContent); if (t) o[t] = 1; }
@@ -515,7 +546,7 @@
       for (var j = 0; j < L.length; j++) if (SITE.test(norm(L[j].textContent))) { L[j].classList.add('bkhid'); if (!first && L[j].offsetParent) first = L[j]; }
       if (!first) for (j = 0; j < L.length; j++) if (L[j].classList.contains('bkhid')) { first = L[j]; break; }
       var box = first ? first.parentNode : S, back = !!S.querySelector('.bkans');
-      var tool = el('div', 'bktool', '<button type="button" class="bksay" data-w="q">🔊 질문</button>' + (back ? '<button type="button" class="bksay" data-w="a">🔊 답</button>' : '') + (back && !isPrev ? '<button type="button" class="bkmk">외움 체크</button>' : ''));
+      var tool = el('div', 'bktool', '<button type="button" class="bksay' + (sayW ? ' on' : '') + '" data-w="qa">' + (sayW ? '■ 멈춤' : '🔊 문제·답') + '</button>' + (back && !isPrev ? '<button type="button" class="bkmk">외움 체크</button>' : ''));
       var nav = el('div', 'bknav', '<button type="button" class="bkgp"' + ((isPrev ? prev > 0 : hist.length) ? '' : ' disabled') + '>◀ 이전 카드</button><button type="button" class="bkgn">' + (isPrev && prev === hist.length - 1 ? '지금 카드로 ▶' : '다음 카드 ▶') + '</button>');
       if (box === S) { S.appendChild(tool); S.appendChild(nav); }
       else { box.parentNode.insertBefore(tool, box); box.appendChild(nav); }
@@ -524,7 +555,7 @@
     function sayText(w) {
       var i = prev >= 0 ? hist[prev].i : cur.i;
       if (B && i < 0 && prev < 0) i = cur.i = which();
-      if (B && i >= 0) return B.SAY[i][w === 'q' ? 0 : 1];
+      if (B && i >= 0) return spOf(B, i, w);
       var A = S.querySelectorAll('.bkans'), t = '';
       var tx = function (e) { var o = [], tw = document.createTreeWalker(e, NodeFilter.SHOW_TEXT); while (tw.nextNode()) o.push(tw.currentNode.nodeValue); return o.join(' '); };
       if (w === 'a') { for (var k = 0; k < A.length; k++) t += ' ' + tx(A[k]); return norm(t.replace(/교재\s*[\d-]+.*?↗?/g, ' ')); }
@@ -533,36 +564,34 @@
     }
     var sayW = '';
     function say(w) {
-      var ss = window.speechSynthesis; if (!ss) return;
+      if (!window.speechSynthesis) return;
       if (auto) setAuto(false);
-      if (sayW === w && ss.speaking) { ss.cancel(); sayW = ''; return; }
-      ss.cancel(); sayW = w;
-      var u = new SpeechSynthesisUtterance(sayText(w).replace(/[①-⑩]/g, ' ').replace(/[·•▶▼↗]/g, ' ')); u.lang = 'ko-KR';
-      u.onend = function () { if (sayW === w) sayW = ''; };
-      ss.speak(u);
+      var lab = function () { var b = S.querySelector('.bksay'); if (b) { mine = true; b.textContent = sayW ? '■ 멈춤' : '🔊 문제·답'; b.classList.toggle('on', !!sayW); quiet(); } };
+      if (sayW) { rdStop(); sayW = ''; lab(); return; }
+      rdStop(); sayW = 'qa'; lab();
+      var fin = function () { sayW = ''; lab(); };
+      rdSay(sayText('q'), function () {
+        rdWait(rdGap(0), function () {
+          var a = sayText('a'); if (prev < 0) { var b = btn(/^뒷면/); if (b) b.click(); } else fold(false);
+          rdSay(a, fin);
+        });
+      });
     }
     // 연속 듣기: 질문 → (잠깐 쉼) → 뒷면 펼쳐 답 → 다음 카드 … (검색으로 거른 카드만)
-    var auto = false, ag = 0, at = 0;
-    function speakT(t, done) {
-      var ss = window.speechSynthesis, g = ag, u = new SpeechSynthesisUtterance(String(t || '').replace(/[①-⑩]/g, ' ').replace(/[·•▶▼↗]/g, ' ')); u.lang = 'ko-KR';
-      u.onend = function () { if (auto && g === ag) done(); };
-      u.onerror = function () { if (auto && g === ag) setAuto(false); };
-      ss.speak(u);
-    }
+    var auto = false, at = 0;
+    bar.insertBefore(rdCtl(), bar.querySelector('.bkauto'));
     function playCard() {
       if (!auto || prev >= 0 || !isFront()) return;
-      var g = ++ag; window.speechSynthesis.cancel(); sayW = '';
-      speakT('문제. ' + sayText('q'), function () {
-        at = setTimeout(function () {
-          if (g !== ag) return;
-          var b = btn(/^뒷면/); if (b) b.click();
-          speakT('답. ' + sayText('a'), function () { at = setTimeout(function () { if (g === ag && auto) goNext(); }, 900); });
-        }, 1500);
+      rdStop(); sayW = '';
+      rdSay(sayText('q'), function () {
+        rdWait(rdGap(0), function () {
+          var a = sayText('a'), b = btn(/^뒷면/); if (b) b.click();
+          rdSay(a, function () { rdWait(rdGap(2), function () { if (auto) goNext(); }); });
+        });
       });
     }
     function setAuto(on) {
-      auto = on; ag++; clearTimeout(at);
-      if (window.speechSynthesis) window.speechSynthesis.cancel();
+      auto = on; clearTimeout(at); rdStop(); sayW = '';
       var b = bar.querySelector('.bkauto'); b.textContent = on ? '■ 멈춤' : '▶ 연속 듣기'; b.classList.toggle('on', on);
       if (on) { if (prev >= 0) back(); if (isFront()) playCard(); else goNext(); }
     }
@@ -570,7 +599,7 @@
     function autoNext() { if (auto && !run.done && S.style.visibility !== 'hidden') { clearTimeout(at); at = setTimeout(playCard, 400); } else if (auto && run.done) setAuto(false); }
     function goPrev() { if (auto) setAuto(false); var k = prev < 0 ? hist.length - 1 : prev - 1; if (k >= 0) show(k); }
     function goNext() {
-      if (window.speechSynthesis) window.speechSynthesis.cancel();
+      rdStop(); sayW = '';
       if (prev >= 0) { if (prev < hist.length - 1) show(prev + 1); else back(); return; }
       var b = btn(/^건너뛰기/) || btn(/^아직/); if (b) b.click();
     }
@@ -580,8 +609,9 @@
       if (mine) return;
       if (prev >= 0) { prev = -1; frag = null; } // 사이트가 새로 그렸으면 이전 보기 끝
       if (isFront()) {
-        var i = which(), key = i >= 0 ? 'i' + i : ns(S.textContent);
-        if (key !== cur.key) { if (cur.snap) { hist.push(cur); if (hist.length > 60) hist.shift(); } cur = { key: key, snap: '', i: i }; if (window.speechSynthesis) window.speechSynthesis.cancel(); }
+        var i = which(), fk = fkey(), key = i >= 0 ? 'i' + i : fk;
+        if (key !== cur.key && fk !== cur.fk) { if (cur.snap) { hist.push(cur); if (hist.length > 60) hist.shift(); } cur = { key: key, fk: fk, snap: '', i: i }; if (!auto) { rdStop(); sayW = ''; } }
+        else { cur.key = key; cur.fk = fk; if (i >= 0) cur.i = i; }
         front = frontTexts();
         mine = true; fold(false); decorate(false); quiet();
         cur.snap = S.innerHTML;
@@ -678,7 +708,7 @@
       + '.bktile{cursor:pointer;-webkit-tap-highlight-color:transparent}.bktile.bkon{outline:2px solid #8ab4f8;outline-offset:-2px}'
       + '#rows .bkrw{display:flex;justify-content:flex-end;flex-wrap:wrap;gap:6px;flex-basis:100%;width:100%;margin-top:8px;grid-column:1/-1}#rows .bkrw button{padding:6px 10px;border-radius:10px;border:1px solid #3a4f7a;background:#16203a;color:#e6edf7;font:13px sans-serif}#rows li.bknow{outline:2px solid #f5a623;outline-offset:2px}#rows>li{flex-wrap:wrap}'
       + '#stage{-webkit-tap-highlight-color:transparent;-webkit-user-select:none;user-select:none}#stage,#stage *{animation:none!important;transition:none!important}#stage .bkhid{position:absolute!important;opacity:0!important;pointer-events:none!important;width:1px!important;height:1px!important;overflow:hidden!important;margin:0!important;padding:0!important;border:0!important}'
-      + '.bktool{display:flex;justify-content:flex-end;flex-wrap:wrap;gap:8px;margin:12px 0 4px}.bktool button{padding:8px 14px;border-radius:12px;border:1px solid #3a4f7a;background:#16203a;color:#e6edf7;font:15px sans-serif}.bktool .bkmk{flex-basis:auto}'
+      + '.bktool{display:flex;justify-content:flex-end;flex-wrap:wrap;gap:8px;margin:12px 0 4px}.bktool button{padding:8px 14px;border-radius:12px;border:1px solid #3a4f7a;background:#16203a;color:#e6edf7;font:15px sans-serif}.bktool .bkmk{flex-basis:auto}.bktool .bksay.on,#rows .bkrw button.on{background:#f5a623;color:#0b1220;border-color:#f5a623}'
       + '.bknav{display:flex;gap:10px;width:100%;grid-column:1/-1;flex-basis:100%}.bknav button{flex:1;padding:14px 8px;border-radius:14px;border:1px solid #3a4f7a;background:#1b2a4a;color:#e6edf7;font:bold 16px sans-serif}.bknav .bkgn{background:#8ab4f8;color:#0b1220;border-color:#8ab4f8}.bknav button:disabled{opacity:.35}'
       + '#stage.bkfold .bkans{display:none!important}#stage .bkhint{display:none;text-align:center;color:#8ab4f8;font:bold 14px sans-serif;padding:14px 0}#stage.bkfold .bkhint{display:block}.bkpa{padding:12px 16px;text-align:left}.bkpl{margin-top:10px;font-size:13px;opacity:.8}';
     document.head.appendChild(css);

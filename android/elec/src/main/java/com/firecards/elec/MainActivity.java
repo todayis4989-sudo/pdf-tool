@@ -62,6 +62,21 @@ public class MainActivity extends Activity implements ReaderService.Listener {
     private android.content.SharedPreferences prefs;
     private int baseZoom = 100; // 이 휴대폰에서 앱 화면이 원래 쓰던 글자 배율(참고용)
     private byte[] bridgeJs, unlockJs;
+    private android.view.View full; // 전체 화면 영상
+    private WebChromeClient.CustomViewCallback fullCb;
+
+    private void exitFull() {
+        if (full == null) return;
+        root.removeView(full);
+        full = null;
+        WebChromeClient.CustomViewCallback cb = fullCb;
+        fullCb = null;
+        if (web != null) web.setVisibility(android.view.View.VISIBLE);
+        if (Build.VERSION.SDK_INT >= 30 && getWindow().getInsetsController() != null) {
+            getWindow().getInsetsController().show(WindowInsets.Type.systemBars());
+        }
+        if (cb != null) cb.onCustomViewHidden();
+    }
     private final ExecutorService io = Executors.newSingleThreadExecutor();
     private String pendingBackup;
 
@@ -122,7 +137,30 @@ public class MainActivity extends Activity implements ReaderService.Listener {
         s.setTextZoom(prefs.getInt("textZoom", 100));
         web.addJavascriptInterface(bridge, "CardApp");
         web.setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_IMPORTANT, false);
-        web.setWebChromeClient(new WebChromeClient());
+        web.setWebChromeClient(new WebChromeClient() {
+            // 강의 영상(유튜브 창)의 전체 화면 단추: 영상만 화면 가득 띄우고, 끝내면 원래 화면으로
+            @Override
+            public void onShowCustomView(android.view.View v, CustomViewCallback cb) {
+                if (full != null) {
+                    cb.onCustomViewHidden();
+                    return;
+                }
+                full = v;
+                fullCb = cb;
+                v.setBackgroundColor(0xff000000);
+                root.addView(v, new FrameLayout.LayoutParams(-1, -1));
+                if (web != null) web.setVisibility(android.view.View.INVISIBLE);
+                if (Build.VERSION.SDK_INT >= 30 && getWindow().getInsetsController() != null) {
+                    getWindow().getInsetsController().hide(WindowInsets.Type.systemBars());
+                    getWindow().getInsetsController().setSystemBarsBehavior(android.view.WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
+                }
+            }
+
+            @Override
+            public void onHideCustomView() {
+                exitFull();
+            }
+        });
         web.setWebViewClient(new WebViewClient() {
             @Override
             public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest req) {
@@ -135,6 +173,7 @@ public class MainActivity extends Activity implements ReaderService.Listener {
             public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest req) {
                 Uri u = req.getUrl();
                 if (HOST.equals(u.getHost())) return false;
+                if (!req.isForMainFrame()) return false; // 앱 안 강의 창(유튜브 영상)은 그 안에서 연다
                 // 드라이브 쪽 링크 등은 바깥 앱(브라우저·드라이브)으로 연다
                 try {
                     startActivity(new Intent(Intent.ACTION_VIEW, u));
@@ -234,6 +273,10 @@ public class MainActivity extends Activity implements ReaderService.Listener {
      */
     @Override
     public void onBackPressed() {
+        if (full != null) {
+            exitFull();
+            return;
+        }
         if (web == null) {
             super.onBackPressed();
             return;

@@ -2,7 +2,7 @@
  * 1) 브라우저 음성(speechSynthesis)을 안드로이드 음성으로 바꾼다. 브라우저처럼 차례로 쌓아 읽고, 끝날 때마다 알린다.
  * 2) 화면이 꺼져도 화면 스크립트가 읽기를 멈추지 않게 '화면 보임' 상태를 유지한다.
  * 3) 맨 위 고정줄에 검색·Claude 질문 칸, 교재 본문에 대본 문단별 ▶(그 문단부터 듣기)를 둔다.
- * 4) 암기카드 연습하기: 눌러서 뒤집기·접기, 검색한 카드만 연습, ◀ 이전·다음 ▶, 🔊 질문·답 읽기, 외움 체크.
+ * 4) 암기카드 연습하기: 눌러서 뒤집기·접기, 검색한 카드만 연습, ◀ 이전·다음 ▶, 🔊 질문·답 읽기, 연속 듣기, 외움 체크.
  * 주의: <script> 안에 그대로 들어가므로 닫는 script 태그 글자를 쓰지 않는다. */
 (function () {
   'use strict';
@@ -304,7 +304,7 @@
     }
     // 검색 줄·이전 단추
     var bar = document.createElement('div'); bar.className = 'bkpbar';
-    bar.innerHTML = '<span class="bkpn"></span>';
+    bar.innerHTML = '<span class="bkpn"></span><button type="button" class="bkauto">▶ 연속 듣기</button>';
     S.parentNode.insertBefore(bar, S);
     var sb = document.createElement('div'); sb.className = 'bkps';
     sb.innerHTML = '<input type="search" class="bkpq" enterkeyhint="search" autocomplete="off" placeholder="카드 검색 (예: 연소범위)"><button type="button" class="bkpgo">거르기</button><button type="button" class="bkpclr">모두</button>';
@@ -401,13 +401,41 @@
     var sayW = '';
     function say(w) {
       var ss = window.speechSynthesis; if (!ss) return;
+      if (auto) setAuto(false);
       if (sayW === w && ss.speaking) { ss.cancel(); sayW = ''; return; }
       ss.cancel(); sayW = w;
       var u = new SpeechSynthesisUtterance(sayText(w).replace(/[①-⑩]/g, ' ').replace(/[·•▶▼↗]/g, ' ')); u.lang = 'ko-KR';
       u.onend = function () { if (sayW === w) sayW = ''; };
       ss.speak(u);
     }
-    function goPrev() { var k = prev < 0 ? hist.length - 1 : prev - 1; if (k >= 0) show(k); }
+    // 연속 듣기: 질문 → (잠깐 쉼) → 뒷면 펼쳐 답 → 다음 카드 … (검색으로 거른 카드만)
+    var auto = false, ag = 0, at = 0;
+    function speakT(t, done) {
+      var ss = window.speechSynthesis, g = ag, u = new SpeechSynthesisUtterance(String(t || '').replace(/[①-⑩]/g, ' ').replace(/[·•▶▼↗]/g, ' ')); u.lang = 'ko-KR';
+      u.onend = function () { if (auto && g === ag) done(); };
+      u.onerror = function () { if (auto && g === ag) setAuto(false); };
+      ss.speak(u);
+    }
+    function playCard() {
+      if (!auto || prev >= 0 || !isFront()) return;
+      var g = ++ag; window.speechSynthesis.cancel(); sayW = '';
+      speakT('문제. ' + sayText('q'), function () {
+        at = setTimeout(function () {
+          if (g !== ag) return;
+          var b = btn(/^뒷면/); if (b) b.click();
+          speakT('답. ' + sayText('a'), function () { at = setTimeout(function () { if (g === ag && auto) goNext(); }, 900); });
+        }, 1500);
+      });
+    }
+    function setAuto(on) {
+      auto = on; ag++; clearTimeout(at);
+      if (window.speechSynthesis) window.speechSynthesis.cancel();
+      var b = bar.querySelector('.bkauto'); b.textContent = on ? '■ 멈춤' : '▶ 연속 듣기'; b.classList.toggle('on', on);
+      if (on) { if (prev >= 0) back(); if (isFront()) playCard(); else goNext(); }
+    }
+    bar.querySelector('.bkauto').onclick = function () { setAuto(!auto); };
+    function autoNext() { if (auto && !run.done && S.style.visibility !== 'hidden') { clearTimeout(at); at = setTimeout(playCard, 400); } else if (auto && run.done) setAuto(false); }
+    function goPrev() { if (auto) setAuto(false); var k = prev < 0 ? hist.length - 1 : prev - 1; if (k >= 0) show(k); }
     function goNext() {
       if (window.speechSynthesis) window.speechSynthesis.cancel();
       if (prev >= 0) { if (prev < hist.length - 1) show(prev + 1); else back(); return; }
@@ -425,6 +453,7 @@
         mine = true; fold(false); decorate(false); quiet();
         cur.snap = S.innerHTML;
         check();
+        autoNext();
       } else if (isBack()) {
         mine = true; if (!S.querySelector('.bkans')) markAns(front); fold(false); decorate(false); quiet();
         cur.snap = S.innerHTML;
@@ -510,7 +539,7 @@
       + '.bkp{display:inline-flex;align-items:center;justify-content:center;vertical-align:middle;width:28px;height:28px;margin:0 6px 2px 0;padding:0;border-radius:50%;border:1.5px solid #8ab4f8;background:#16233d;color:#8ab4f8;font:11px/1 sans-serif;cursor:pointer;flex:none}'
       + '.bkp small{font-size:9px;margin-left:1px}.bknow{outline:2px solid #f5a623;outline-offset:3px;border-radius:4px}'
       + '#bkpill{position:fixed;left:50%;bottom:14px;transform:translateX(-50%);z-index:2147483646;padding:9px 16px;border-radius:20px;border:none;background:#f5a623;color:#0b1220;font:bold 14px sans-serif;box-shadow:0 3px 10px rgba(0,0,0,.5)}#bkpill[hidden]{display:none}'
-      + '.bkpbar{display:flex;align-items:center;gap:8px;margin:6px 0;font:14px sans-serif;color:#9fb3d1}.bkpbar button,.bkps button{flex:none;padding:7px 12px;border-radius:10px;border:1px solid #3a4f7a;background:#1b2a4a;color:#e6edf7;font:bold 14px sans-serif}.bkpbar button:disabled{opacity:.35}.bkpbar .bkpx{margin-left:auto;background:#8ab4f8;color:#0b1220;border-color:#8ab4f8}.bkpn{flex:1;min-width:0}.bkpn.bkwarn{color:#f5a623}'
+      + '.bkpbar{display:flex;align-items:center;gap:8px;margin:6px 0;font:14px sans-serif;color:#9fb3d1}.bkpbar button,.bkps button{flex:none;padding:7px 12px;border-radius:10px;border:1px solid #3a4f7a;background:#1b2a4a;color:#e6edf7;font:bold 14px sans-serif}.bkpbar button:disabled{opacity:.35}.bkpbar .bkpx{margin-left:auto;background:#8ab4f8;color:#0b1220;border-color:#8ab4f8}.bkpbar .bkauto{margin-left:auto}.bkpbar .bkauto.on{background:#f5a623;color:#0b1220;border-color:#f5a623}.bkpn{flex:1;min-width:0}.bkpn.bkwarn{color:#f5a623}'
       + '.bkps{display:flex;gap:6px;width:100%;margin-top:6px}.bkps .bkpq{flex:1;min-width:0;padding:8px 10px;border-radius:10px;border:1px solid #3a4f7a;background:#111a2e;color:#e6edf7;font:15px sans-serif}.bkps .bkpgo{background:#8ab4f8;color:#0b1220;border-color:#8ab4f8}'
       + '#stage{-webkit-tap-highlight-color:transparent;-webkit-user-select:none;user-select:none}#stage,#stage *{animation:none!important;transition:none!important}#stage .bkhid{position:absolute!important;opacity:0!important;pointer-events:none!important;width:1px!important;height:1px!important;overflow:hidden!important;margin:0!important;padding:0!important;border:0!important}'
       + '.bktool{display:flex;justify-content:flex-end;flex-wrap:wrap;gap:8px;margin:12px 0 4px}.bktool button{padding:8px 14px;border-radius:12px;border:1px solid #3a4f7a;background:#16203a;color:#e6edf7;font:15px sans-serif}.bktool .bkmk{flex-basis:auto}'

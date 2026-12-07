@@ -339,7 +339,7 @@ function fmWrap(root){
 }
 /* 글줄 안의 짧은 식(「힘 = 질량 × 가속도(F = ma)」)은 끊지 않고, 긴 식은 「=」·「→」 앞에서만 끊는다. 숫자와 단위는 붙인다 */
 const nbU=v=>v.replace(/(\d)\s(?=(?:[A-Za-zμΩ℃°%]|㎡|㎥))/g,'$1\u00a0').replace(/( [=×÷+−≒≈→∝]) /g,'$1\u00a0'); // 숫자·단위 붙이기, 연산 기호는 뒤 항에 붙여 기호 앞에서만 줄바꿈
-const FCRE=/(?:\S|\u00a0)+(?:[ ](?:=|×|÷|\+|−|≒|≈|→|≤|≥|<|>|∝)[ \u00a0](?:\S|\u00a0)+)+|[^\s]*\d+-\d+[^\s]*/g,FCMAX=22;  // \ub4a4\ucabd: \u300c(2-11)\u300d \uac19\uc740 \ucabd \ubc88\ud638\ub294 \u300c-\u300d\uc5d0\uc11c \ub04a\uc9c0 \uc54a\uac8c
+const FCRE=/(?:\S|\u00a0)+(?:[ ](?:=|×|÷|\+|−|≒|≈|→|≤|≥|<|>|∝)[ \u00a0](?:\S|\u00a0)+)+|[^\s]*\d+-\d+[^\s]*|\d+(?:\.\d+)?(?:[ \u00a0]:[ \u00a0]\d+(?:\.\d+)?)+/g,FCMAX=22;  // \ub4a4\ucabd: \u300c(2-11)\u300d \uac19\uc740 \ucabd \ubc88\ud638\ub294 \u300c-\u300d\uc5d0\uc11c \ub04a\uc9c0 \uc54a\uac8c
 function fcWrap(el){
  if(el.dataset.fc||el.closest('svg,.bkfm,.fr,.frac,.sr'))return;el.dataset.fc='1';
  [...el.childNodes].forEach(n=>{
@@ -349,7 +349,7 @@ function fcWrap(el){
   FCRE.lastIndex=0;if(!FCRE.test(v)){if(v!==n.nodeValue)n.nodeValue=v;return}
   FCRE.lastIndex=0;const frag=document.createDocumentFragment();let last=0,m;
   while((m=FCRE.exec(v))){frag.appendChild(document.createTextNode(v.slice(last,m.index)));
-   const parts=m[0].length<=FCMAX?[m[0]]:m[0].split(/\s(?=(?:=|→|≒|≈)\s)/);
+   const parts=/[가-힣]/.test(m[0])&&/→/.test(m[0])?m[0].split(/\s(?=→\s)/):m[0].length<=FCMAX?[m[0]]:m[0].split(/\s(?=(?:=|→|≒|≈)\s)/);  // 한글 글월의 「→」는 글의 흐름이므로 그 앞에서 나눔
    parts.forEach((t,j)=>{if(j)frag.appendChild(document.createTextNode(' '));
     if(/[가-힣]/.test(t)&&!/[=×÷+−≒≈≤≥<>∝]|\d-\d/.test(t))frag.appendChild(document.createTextNode(t));else if(t.length<=FCMAX){const c=document.createElement('span');c.className='bkfc';c.textContent=t;frag.appendChild(c)}else frag.appendChild(document.createTextNode(t.replace(/([×÷+−≒≈→∝])\s/g,'$1\u00a0')))});
    last=m.index+m[0].length}

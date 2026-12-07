@@ -296,7 +296,7 @@
   // 식 상자의 기호 설명을 「, 」 마다 항목(span.bkfi)으로 나눈다. 분수 같은 요소는 그 항목 안에 그대로 둔다
   // 본문 줄바꿈: 짧은 식(「힘 = 질량 × 가속도(F = ma)」)·쪽 번호(「(2-11)」)·숫자와 단위(「10 m」)는 한 덩어리로 묶어 중간에서 끊지 않는다.
   // 글자는 바꾸지 않고(검색·듣기에 영향 없음) 줄바꿈 금지 상자(span.bknw)로만 감싼다. 화면보다 넓은 덩어리는 다시 푼다.
-  var WRE = /[^\s]+(?: (?:=|×|÷|\+|−|-|≒|≈|→|≤|≥|<|>|∝) [^\s]+)+|\d[\d.,]* (?:[A-Za-zμΩ℃°%㎡㎥][A-Za-z0-9²³·/μΩ℃°%㎡㎥]{0,5})(?![A-Za-z가-힣])|[^\s]*\d+-\d+[^\s]*/g, WMAX = 22;
+  var WRE = /[^\s]+(?: (?:=|×|÷|\+|−|-|≒|≈|→|≤|≥|<|>|∝) [^\s]+)+|\d[\d.,]* (?:[A-Za-zμΩ℃°%㎡㎥][A-Za-z0-9²³·/μΩ℃°%㎡㎥]{0,5})(?![A-Za-z가-힣])|[^\s]*\d+-\d+[^\s]*|\d+(?:\.\d+)?(?: : \d+(?:\.\d+)?)+/g, WMAX = 22;
   function nwSpan(t) { var c = document.createElement('span'); c.className = 'bknw'; c.textContent = t; return c; }
   function bkWrapEl(el) {
     Array.prototype.slice.call(el.childNodes).forEach(function (n) {
@@ -305,7 +305,7 @@
       var v = n.nodeValue, m, last = 0, any = false, f = document.createDocumentFragment();
       WRE.lastIndex = 0;
       while ((m = WRE.exec(v))) {
-        var t = m[0], parts = t.length <= WMAX ? [t] : t.split(/ (?=(?:=|→|≒|≈) )/);
+        var t = m[0], parts = /[가-힣]/.test(t) && /→/.test(t) ? t.split(/ (?=→ )/) : t.length <= WMAX ? [t] : t.split(/ (?=(?:=|→|≒|≈) )/);
         f.appendChild(document.createTextNode(v.slice(last, m.index)));
         parts.forEach(function (x, j) { if (j) f.appendChild(document.createTextNode(' ')); f.appendChild(x.length <= WMAX && !(/[가-힣]/.test(x) && !/[=×÷+−≒≈≤≥<>∝]|\d-\d/.test(x)) ? nwSpan(x) : document.createTextNode(x)); });
         last = m.index + t.length; any = true;

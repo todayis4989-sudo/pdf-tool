@@ -293,6 +293,45 @@
     addEventListener('load', function () { setTimeout(go, 50); }, { once: true });
   })();
 
+  // 식 상자의 기호 설명을 「, 」 마다 항목(span.bkfi)으로 나눈다. 분수 같은 요소는 그 항목 안에 그대로 둔다
+  function fxItems() {
+    document.querySelectorAll('.fx small').forEach(function (sm) {
+      if (sm.dataset.bkfi) return; sm.dataset.bkfi = '1';
+      var kids = Array.prototype.slice.call(sm.childNodes), cur = null, out = [];
+      var open = function () { cur = document.createElement('span'); cur.className = 'bkfi'; out.push(cur); };
+      open();
+      kids.forEach(function (n) {
+        if (n.nodeType !== 3) { cur.appendChild(n); return; }
+        var parts = n.nodeValue.split(/(,\s+)/);
+        parts.forEach(function (p, i) {
+          if (!p) return;
+          if (i % 2) { cur.appendChild(document.createTextNode(p.replace(/\s+$/, ''))); out.push(document.createTextNode(' ')); open(); }
+          else cur.appendChild(document.createTextNode(p));
+        });
+      });
+      // 「m, n: 뜻」·「[A], [B]: 뜻」처럼 콜론이 없는 조각은 다음 항목(기호 묶음)에 붙인다. 끝에 남으면 앞 항목에
+      //  항목 머리: 콜론이 있거나 「기호 빈칸 뜻」(V 방호구역의 체적)으로 시작 → 새 항목
+      //  한글 없는 짧은 기호 조각([A], m) → 다음 항목 앞에 / 그 밖(뜻을 이어 쓴 조각) → 앞 항목 뒤에
+      var its = out.filter(function (x) { return x.nodeType === 1 && x.childNodes.length; });
+      var head = function (t) { t = t.trim(); return /[:：]/.test(t) || /^[^\s가-힣,]{1,8}\s+\S/.test(t); };
+      var sym = function (t) { t = t.trim().replace(/,$/, ''); return !/[가-힣]/.test(t) && t.length <= 8; };
+      var moveAll = function (from, to, front) {
+        if (front) { to.insertBefore(document.createTextNode(' '), to.firstChild); while (from.lastChild) to.insertBefore(from.lastChild, to.firstChild); }
+        else { to.appendChild(document.createTextNode(' ')); while (from.firstChild) to.appendChild(from.firstChild); }
+      };
+      for (var i = 0; i < its.length; i++) {         // 기호 조각은 뒤로(뒤에서부터 보지 않아도 차례로 밀려 감)
+        var t = its[i].textContent;
+        if (i < its.length - 1 && sym(t) && !/[:：]/.test(t)) moveAll(its[i], its[i + 1], true);
+      }
+      its = its.filter(function (x) { return x.childNodes.length; });
+      for (var j = its.length - 1; j > 0; j--) {     // 머리가 아닌 조각은 앞 항목에
+        if (!head(its[j].textContent)) moveAll(its[j], its[j - 1], false);
+      }
+      sm.textContent = '';
+      its.filter(function (x) { return x.childNodes.length; }).forEach(function (x, k) { if (k) sm.appendChild(document.createTextNode(' ')); sm.appendChild(x); });
+    });
+  }
+
   addEventListener('DOMContentLoaded', function () {
     var css = document.createElement('style');
     css.textContent = 'mark.bkhl{background:#f5a623;color:#0b1220;border-radius:2px;padding:0 1px}'
@@ -304,7 +343,11 @@
       + '.bkp{display:inline-flex;align-items:center;justify-content:center;vertical-align:middle;width:28px;height:28px;margin:0 6px 2px 0;padding:0;border-radius:50%;border:1.5px solid #8ab4f8;background:#16233d;color:#8ab4f8;font:11px/1 sans-serif;cursor:pointer;flex:none}'
       + '.bkp small{font-size:9px;margin-left:1px}.bknow{outline:2px solid #f5a623;outline-offset:3px;border-radius:4px}'
       + '#bkpill{position:fixed;left:50%;bottom:14px;transform:translateX(-50%);z-index:2147483646;padding:9px 16px;border-radius:20px;border:none;background:#f5a623;color:#0b1220;font:bold 14px sans-serif;box-shadow:0 3px 10px rgba(0,0,0,.5)}#bkpill[hidden]{display:none}'
+    // 식 상자(.fx): 좁은 화면에서 기호 설명(small)은 식 아래 줄에서 시작하고, 「기호: 뜻」 한 항목은 중간에서 끊지 않는다
+    css.textContent += '.fx small .bkfi{display:inline-block;max-width:100%;white-space:normal;vertical-align:top}'
+      + '@media (max-width:600px){.fx small{display:block;margin:.3em 0 0!important}}';
     document.head.appendChild(css);
+    fxItems();
     if (location.pathname.indexOf('/bk/') === 0) return; // 앱이 만든 카드 화면은 자체 검색·듣기가 있음
     topRow();
     if (/^\/ch\/\d+$/.test(location.pathname)) scriptButtons();

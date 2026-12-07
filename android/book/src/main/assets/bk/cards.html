@@ -1,7 +1,7 @@
 <!doctype html>
 <html lang="ko"><head><meta charset="utf-8"><meta http-equiv="Content-Type" content="text/html; charset=utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>암기카드 · 정리된 소방기술사</title>
-<style id="kw-css">body{word-break:keep-all;overflow-wrap:break-word}.hi .hs{word-break:keep-all}.qt,.ab,.hqq,.hs,.sub,h1{text-wrap:pretty}</style></head><body>
+<style id="kw-css">body{word-break:keep-all;overflow-wrap:break-word}.hi .hs{word-break:keep-all}.qt,.ab,.hqq,.hs,.sub,h1{text-wrap:pretty}.bkfm{display:inline-block;max-width:100%;vertical-align:baseline}.bkfs{display:inline-block;white-space:nowrap;vertical-align:baseline}.bkfs.bkwr{white-space:normal}.ab .bkfh{text-wrap:wrap}</style></head><body>
 <style>
 /* layout: 한 줄 툴바 + 세로 카드 목록(문제 누르면 답 펼침), 폰 우선 */
 :root{
@@ -301,7 +301,44 @@ const sel=document.getElementById('unit');
 sel.innerHTML='<option value="">전체 단원 ('+us.length+')</option>'+us.map(([k,[t,p]])=>`<option value="${k}">${k} ${esc(t)}</option>`).join('');
 function typeset(el){}
 function imgs(r){let miss=0;r.querySelectorAll('img[data-im]').forEach(m=>{const s=document.getElementById('im-'+m.dataset.im);if(s){m.src=s.textContent;m.removeAttribute('data-im')}else miss=1});if(miss&&document.readyState==='loading')document.addEventListener('DOMContentLoaded',()=>imgs(r),{once:true})}
-function fillA(a){const b=a&&a.firstElementChild;if(!b||!b.classList.contains('ab')||b.dataset.f)return;b.dataset.f='1';b.innerHTML=D[+b.dataset.i][4];imgs(b);b.querySelectorAll('.ibox').forEach(x=>x.onclick=e=>{e.stopPropagation();x.classList.toggle('zoom')})}
+/* 카드 줄의 식 줄바꿈: 「설명: 식」의 식, 문장 끝의 「… Q = K√ΔP」 식을 한 덩어리(.bkfm)로 묶는다.
+   덩어리는 남은 자리에 다 들어가면 그 줄에, 아니면 통째로 다음 줄로(「:」 뒤에서 줄바꿈). 화면보다 긴 식은 「=」·「→」 앞에서만 나눈다. */
+const FMH=/[가-힣]/;
+function fmWrap(root){
+ root.querySelectorAll('li>span,div>span,li,p').forEach(sp=>{
+  if(sp.dataset.fm||sp.closest('.bkfm,table,svg,.fr,.frac,.sr'))return;
+  if([...sp.children].some(c=>/^(LI|P|DIV|UL|OL|TABLE)$/.test(c.tagName)))return;
+  sp.dataset.fm='1';
+  const kids=[...sp.childNodes];let at=-1,pos=0;
+  // ① 「: 」 뒤 (뒤에 = 이나 식 요소가 있을 때)
+  for(let i=0;i<kids.length&&at<0;i++){const n=kids[i];if(n.nodeType!==3)continue;const k=n.nodeValue.indexOf(': ');
+   if(k<0)continue;const rest=n.nodeValue.slice(k+2)+kids.slice(i+1).map(x=>x.textContent).join('');
+   if(/=|≒|≈|∝/.test(rest)&&!FMH.test(rest.trim().charAt(0))){at=i;pos=k+2}}
+  // ② 문장 끝 식: 마지막 한글 뒤에 = 가 든 꼬리
+  if(at<0){for(let i=kids.length-1;i>=0;i--){const n=kids[i];if(n.nodeType!==3){if(n.textContent&&FMH.test(n.textContent))break;continue}
+    const v=n.nodeValue;let h=-1;for(let j=v.length-1;j>=0;j--)if(FMH.test(v[j])){h=j;break}
+    if(h<0)continue;const m=/^[^\s]*\s+/.exec(v.slice(h+1));const p0=h+1+(m?m[0].length:0);
+    const tail=v.slice(p0)+kids.slice(i+1).map(x=>x.textContent).join('');
+    if(/=/.test(tail)&&!FMH.test(tail)&&tail.trim().length>2){at=i;pos=p0}break}}
+  if(at<0)return;
+  const n=kids[at],fm=document.createElement('span');fm.className='bkfm';
+  const head=n.nodeValue.slice(0,pos),tail=n.nodeValue.slice(pos);n.nodeValue=head;
+  const move=[document.createTextNode(tail),...kids.slice(at+1)];
+  // 「=」·「→」 앞에서 마디(.bkfs)로 나눔
+  let seg=document.createElement('span');seg.className='bkfs';fm.appendChild(seg);
+  move.forEach(x=>{if(x.nodeType!==3){seg.appendChild(x);return}
+   if(x.parentNode)x.remove();
+   const v=x.nodeValue,cut=[];let m;const re=/\s(?=(?:=|≒|≈|→)\s)/g;while((m=re.exec(v)))cut.push(m.index);
+   let from=0;cut.concat([v.length]).forEach((c,j)=>{const t=v.slice(from,c);from=c+1;
+    if(j&&(seg.textContent.trim()||seg.children.length)){seg=document.createElement('span');seg.className='bkfs';fm.appendChild(document.createTextNode(' '));fm.appendChild(seg)}
+    if(t)seg.appendChild(document.createTextNode(t))})});
+  sp.insertBefore(fm,n.nextSibling);(sp.closest('li,p,div')||sp).classList.add('bkfh');
+ });
+ fmFit(root);
+}
+function fmFit(root){(root||document).querySelectorAll('.bkfs').forEach(s=>{s.classList.remove('bkwr');const c=s.closest('li,p,div');const w=c?c.clientWidth:0;if(w&&s.scrollWidth>w)s.classList.add('bkwr')})}
+addEventListener('resize',()=>{clearTimeout(fmFit.t);fmFit.t=setTimeout(()=>fmFit(document.getElementById('list')),150)});
+function fillA(a){const b=a&&a.firstElementChild;if(!b||!b.classList.contains('ab')||b.dataset.f)return;b.dataset.f='1';b.innerHTML=D[+b.dataset.i][4];imgs(b);fmWrap(b);b.querySelectorAll('.ibox').forEach(x=>x.onclick=e=>{e.stopPropagation();x.classList.toggle('zoom')})}
 const DRV=id=>'https://drive.google.com/file/d/'+id+'/view';
 function pgl(p){p=String(p);const ns=p.match(/\d+/g)||[],ids=[...new Set(ns.map(n=>PHV[n]).filter(Boolean))];if(ids.length===1)return `<a href="${DRV(ids[0])}" target="_blank" rel="noopener">교재 p.${p} ↗</a>`;return '교재 p.'+p.replace(/\d+/g,n=>PHV[n]?`<a href="${DRV(PHV[n])}" target="_blank" rel="noopener">${n}</a>`:n)+' ↗'}
 function render(){

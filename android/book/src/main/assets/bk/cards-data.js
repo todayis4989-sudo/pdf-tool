@@ -81,7 +81,7 @@
     return r;
   }
   // √ 글자를 교재 카드와 같은 루트 그림(span.sr: 근호 + 근호 안 전체를 덮는 가로줄)으로 바꾼다
-  //  √(…) → 괄호 안 전체(괄호는 뺀다, 분수 같은 요소가 섞여도 짝 괄호까지) / √P·√2gh·√ΔP → 바로 뒤 한 덩어리 / √ 바로 뒤가 요소면 그 요소
+  //  √(…)·√[…] → 괄호 안 전체(괄호는 뺀다, 분수 같은 요소가 섞여도 짝 괄호까지) / √P·√2gh·√ΔP → 바로 뒤 한 덩어리 / √ 바로 뒤가 요소면 그 요소
   var SRW = '<span class="rw" aria-hidden="true"><svg viewBox="0 0 10 20" preserveAspectRatio="none"><path d="M0 12.6 L2.2 11.4 L5 19.6 L9.7 .28 L10 .28"/></svg></span>';
   var TOK = /^[A-Za-z0-9.Ͱ-Ͽ₀-₉²³¹⁰-⁹']+/;
   function sqrNode(el) {
@@ -92,9 +92,10 @@
       if (t.nodeType !== 3 || t.nodeValue.indexOf('√') < 0) { t = t.nextSibling; continue; }
       var v = t.nodeValue, k = v.indexOf('√'), bef = v.slice(0, k), aft = v.slice(k + 1), body = [], rest = null, m;
       var a2 = aft.replace(/^\s+/, '');
-      if (a2.charAt(0) === '(') {
-        var d = 1, s = a2.slice(1), i, n = t.nextSibling, buf = '';
-        for (i = 0; i < s.length; i++) { if (s[i] === '(') d++; else if (s[i] === ')' && !--d) break; }
+      var OP = a2.charAt(0), CL = OP === '(' ? ')' : OP === '[' ? ']' : '';
+      if (CL) {
+        var d = 1, s = a2.slice(1), i, n = t.nextSibling;
+        for (i = 0; i < s.length; i++) { if (s[i] === OP) d++; else if (s[i] === CL && !--d) break; }
         if (i < s.length) { body.push(doc.createTextNode(s.slice(0, i))); rest = s.slice(i + 1); }
         else {
           if (s) body.push(doc.createTextNode(s));
@@ -102,7 +103,7 @@
             var nx = n.nextSibling;
             if (n.nodeType === 3) {
               var w = n.nodeValue;
-              for (i = 0; i < w.length; i++) { if (w[i] === '(') d++; else if (w[i] === ')' && !--d) break; }
+              for (i = 0; i < w.length; i++) { if (w[i] === OP) d++; else if (w[i] === CL && !--d) break; }
               if (i < w.length) { body.push(doc.createTextNode(w.slice(0, i))); n.nodeValue = w.slice(i + 1); rest = ''; }
               else body.push(n);
             } else body.push(n);
@@ -111,7 +112,7 @@
           if (rest === null) body = [];
         }
       } else if ((m = TOK.exec(a2))) {
-        body.push(doc.createTextNode(m[0])); rest = a2.slice(m[0].length);
+        var tk = m[0].replace(/\.+$/, ''); body.push(doc.createTextNode(tk)); rest = a2.slice(tk.length);   // 문장 끝 마침표는 덮지 않는다
         if (!rest) { var sb = t.nextSibling; while (sb && sb.nodeType === 1 && /^(SUB|SUP)$/.test(sb.tagName)) { var x = sb.nextSibling; body.push(sb); sb = x; } }
       } else if (!a2 && t.nextSibling && t.nextSibling.nodeType === 1) {
         var e = t.nextSibling; body.push(e); var e2 = e.nextSibling;
@@ -124,6 +125,7 @@
       var sr = doc.createElement('span'); sr.className = 'sr'; sr.innerHTML = SRW;
       var si = doc.createElement('span'); si.className = 'si'; sr.appendChild(si);
       body.forEach(function (x) { if (x.parentNode) x.parentNode.removeChild(x); si.appendChild(x); });
+      sqrNode(si);                                   // 루트 안의 루트(√(… A√H))
       var after = doc.createTextNode(rest);
       el.insertBefore(sr, t.nextSibling); el.insertBefore(after, sr.nextSibling);
       if (bef) t.nodeValue = bef; else el.removeChild(t);

@@ -153,6 +153,12 @@ public class MainActivity extends Activity implements SpeakService.Listener {
                 if (path.endsWith(".html")) return resp("text/html", inject(getAssets().open(a), ttsJs));
                 return resp("application/javascript", getAssets().open(a));
             }
+            // 앱에 넣은 글꼴(상권 카드와 같은 IBM Plex Sans KR·JetBrains Mono): assets/fonts/
+            if (path.matches("/fonts/[A-Za-z0-9-]+\\.ttf")) {
+                WebResourceResponse r = resp("font/ttf", getAssets().open(path.substring(1)));
+                r.setResponseHeaders(java.util.Collections.singletonMap("Cache-Control", "max-age=31536000"));
+                return r;
+            }
             if (path.equals("/me.img")) {
                 File me = new File(getFilesDir(), "me.img");
                 if (!me.isFile()) return notFound();

@@ -38,6 +38,7 @@ public class MainActivity extends Activity {
     private LocalServer server;
     private final String token = UUID.randomUUID().toString();
     private ValueCallback<Uri[]> fileCb;
+    private String origin;
 
     @Override
     protected void onCreate(Bundle b) {
@@ -59,37 +60,40 @@ public class MainActivity extends Activity {
         s.setBuiltInZoomControls(false);
         // 화면이 꺼지거나 다른 앱이 앞에 있어도 웹뷰 처리 과정을 낮은 순위로 내리지 않는다(백그라운드 인식)
         web.setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_IMPORTANT, false);
-        web.addJavascriptInterface(new Object() {
-            @JavascriptInterface public String token() { return token; }
-        }, "PdfApp");
-        final String origin = "http://127.0.0.1:" + port;
-        web.setWebViewClient(new WebViewClient() {
-            @Override public boolean shouldOverrideUrlLoading(WebView v, WebResourceRequest r) {
-                Uri u = r.getUrl();
-                if (u.toString().startsWith(origin)) return false;
-                try { startActivity(new Intent(Intent.ACTION_VIEW, u)); } catch (Exception ignored) { }
-                return true; // 바깥 주소는 기기의 브라우저로
-            }
-            @Override public boolean onRenderProcessGone(WebView v, RenderProcessGoneDetail d) {
-                // 웹뷰 처리 과정이 메모리 부족 등으로 끝나면 화면을 새로 만든다(끝낸 쪽은 저장되어 [이어서 하기]로 이어짐)
-                recreate();
-                return true;
-            }
-        });
-        web.setWebChromeClient(new WebChromeClient() {
-            @Override public boolean onShowFileChooser(WebView v, ValueCallback<Uri[]> cb, FileChooserParams p) {
-                if (fileCb != null) fileCb.onReceiveValue(null);
-                fileCb = cb;
-                Intent i = p.createIntent();
-                if (p.getMode() == FileChooserParams.MODE_OPEN_MULTIPLE) i.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true);
-                try { startActivityForResult(i, REQ_FILE); } catch (Exception e) { fileCb = null; return false; }
-                return true;
-            }
-        });
+        web.addJavascriptInterface(new Bridge(token), "PdfApp");
+        origin = "http://127.0.0.1:" + port;
+        web.setWebViewClient(new Client());
+        web.setWebChromeClient(new Chrome());
         if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED)
             requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS}, 2);
         if (b != null) web.restoreState(b); else web.loadUrl(origin + "/");
         if (b != null && web.getUrl() == null) web.loadUrl(origin + "/");
+    }
+
+    // (이름 없는 클래스는 d8 8.2.2 가 내부 오류로 변환하지 못해 이름 붙은 클래스로 둔다)
+    final class Client extends WebViewClient {
+        @Override public boolean shouldOverrideUrlLoading(WebView v, WebResourceRequest r) {
+            Uri u = r.getUrl();
+            if (u.toString().startsWith(origin)) return false;
+            try { startActivity(new Intent(Intent.ACTION_VIEW, u)); } catch (Exception ignored) { }
+            return true; // 바깥 주소는 기기의 브라우저로
+        }
+        @Override public boolean onRenderProcessGone(WebView v, RenderProcessGoneDetail d) {
+            // 웹뷰 처리 과정이 메모리 부족 등으로 끝나면 화면을 새로 만든다(끝낸 쪽은 저장되어 [이어서 하기]로 이어짐)
+            recreate();
+            return true;
+        }
+    }
+
+    final class Chrome extends WebChromeClient {
+        @Override public boolean onShowFileChooser(WebView v, ValueCallback<Uri[]> cb, FileChooserParams p) {
+            if (fileCb != null) fileCb.onReceiveValue(null);
+            fileCb = cb;
+            Intent i = p.createIntent();
+            if (p.getMode() == FileChooserParams.MODE_OPEN_MULTIPLE) i.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true);
+            try { startActivityForResult(i, REQ_FILE); } catch (Exception e) { fileCb = null; return false; }
+            return true;
+        }
     }
 
     @Override
@@ -162,6 +166,13 @@ public class MainActivity extends Activity {
             default:
                 throw new Exception("모르는 요청: " + act);
         }
+    }
+
+    /** 웹뷰에 window.PdfApp 으로 넣는 것: 앱 안인지 알리고, /__app/ 요청에 쓸 표(token)를 준다 */
+    public static final class Bridge {
+        private final String t;
+        Bridge(String t) { this.t = t; }
+        @JavascriptInterface public String token() { return t; }
     }
 
     private static String safeName(String n) {

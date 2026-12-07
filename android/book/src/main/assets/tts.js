@@ -294,6 +294,60 @@
   })();
 
   // 식 상자의 기호 설명을 「, 」 마다 항목(span.bkfi)으로 나눈다. 분수 같은 요소는 그 항목 안에 그대로 둔다
+  // 본문 줄바꿈: 짧은 식(「힘 = 질량 × 가속도(F = ma)」)·쪽 번호(「(2-11)」)·숫자와 단위(「10 m」)는 한 덩어리로 묶어 중간에서 끊지 않는다.
+  // 글자는 바꾸지 않고(검색·듣기에 영향 없음) 줄바꿈 금지 상자(span.bknw)로만 감싼다. 화면보다 넓은 덩어리는 다시 푼다.
+  var WRE = /[^\s]+(?: (?:=|×|÷|\+|−|-|≒|≈|→|≤|≥|<|>|∝) [^\s]+)+|\d[\d.,]* (?:[A-Za-zμΩ℃°%㎡㎥][A-Za-z0-9²³·/μΩ℃°%㎡㎥]{0,5})(?![A-Za-z가-힣])|[^\s]*\d+-\d+[^\s]*/g, WMAX = 22;
+  function nwSpan(t) { var c = document.createElement('span'); c.className = 'bknw'; c.textContent = t; return c; }
+  function bkWrapEl(el) {
+    Array.prototype.slice.call(el.childNodes).forEach(function (n) {
+      if (n.nodeType === 1) { if (/^(SPAN|B|I|EM|STRONG|SMALL|A|MARK)$/.test(n.tagName) && !n.matches('.bknw,.frac,.fr,.sr,.m,.bkp,.tts')) bkWrapEl(n); return; }
+      if (n.nodeType !== 3) return;
+      var v = n.nodeValue, m, last = 0, any = false, f = document.createDocumentFragment();
+      WRE.lastIndex = 0;
+      while ((m = WRE.exec(v))) {
+        var t = m[0], parts = t.length <= WMAX ? [t] : t.split(/ (?=(?:=|→|≒|≈) )/);
+        f.appendChild(document.createTextNode(v.slice(last, m.index)));
+        parts.forEach(function (x, j) { if (j) f.appendChild(document.createTextNode(' ')); f.appendChild(x.length <= WMAX && !(/[가-힣]/.test(x) && !/[=×÷+−≒≈≤≥<>∝]|\d-\d/.test(x)) ? nwSpan(x) : document.createTextNode(x)); });
+        last = m.index + t.length; any = true;
+      }
+      if (!any) return;
+      f.appendChild(document.createTextNode(v.slice(last))); n.parentNode.replaceChild(f, n);
+    });
+    // 분수·루트는 앞의 「X =」·「A ×」·「(」, 뒤의 「)²」·「.」와 한 덩어리로
+    Array.prototype.slice.call(el.children).forEach(function (e) {
+      if (!e.matches('.frac,.fr,.sr')) return;
+      var pv = e.previousSibling, nx = e.nextSibling, pre = null, post = null, mm;
+      if (pv && pv.nodeType === 3 && (mm = /(?:(?<=^|\s)[^\s가-힣]+ )?(?:[=×÷+−≒≈→∝<>≤≥] ?|[(\[] ?)$|(?<=^|\s)[^\s가-힣]+$/.exec(pv.nodeValue)) && mm[0].trim()) { pre = document.createTextNode(mm[0]); pv.nodeValue = pv.nodeValue.slice(0, mm.index); }
+      if (nx && nx.nodeType === 3 && (mm = /^[)\]]*[²³⁴⁵⁻¹⁰\/0-9.,]*/.exec(nx.nodeValue)) && mm[0]) { post = document.createTextNode(mm[0]); nx.nodeValue = nx.nodeValue.slice(mm[0].length); }
+      if (!pre && !post) return;
+      var box = document.createElement('span'); box.className = 'bknw'; e.parentNode.replaceChild(box, e);
+      if (pre) box.appendChild(pre); box.appendChild(e); if (post) box.appendChild(post);
+    });
+  }
+  // 공백 하나 사이로 붙은 두 묶음: 뒤가 「)」로 시작하거나 앞이 「(」·연산 기호로 끝나면 합친다(「→ ( 분수 )² = …」)
+  function bkJoin(el) {
+    for (var c = el.firstElementChild; c;) {
+      var nx = c.nextSibling, ne = nx && nx.nodeType === 3 && !nx.nodeValue.trim() ? nx.nextSibling : null;
+      if (c.matches('.bknw') && ne && ne.nodeType === 1 && ne.matches('.bknw,.frac,.fr,.sr') && (/^\s*[)\]]/.test(ne.textContent) || /[(\[=×÷+−≒≈→∝<>≤≥]\s*$/.test(c.textContent))) {
+        c.appendChild(nx); if (ne.matches('.bknw')) { while (ne.firstChild) c.appendChild(ne.firstChild); ne.parentNode.removeChild(ne); } else c.appendChild(ne); continue;
+      }
+      c = c.nextElementSibling;
+    }
+  }
+  function bkFit() {
+    document.querySelectorAll('.bknw').forEach(function (s) {
+      var c = s.parentNode && s.parentNode.closest('li,p,td,th,dd,div'); var w = c ? c.clientWidth : 0;
+      if (w && s.scrollWidth > w * 0.9) { while (s.firstChild) s.parentNode.insertBefore(s.firstChild, s); s.parentNode.removeChild(s); }
+    });
+  }
+  function bkWrap() {
+    document.querySelectorAll('li,p,td,th,dd,figcaption').forEach(function (el) {
+      if (el.closest('.fx,svg,pre,code,.tts,.bkrow,nav,script,style')) return;
+      bkWrapEl(el); bkJoin(el); el.querySelectorAll('span').forEach(function (x) { if (x.querySelector('.bknw')) bkJoin(x); });
+    });
+    bkFit(); setTimeout(bkFit, 400);
+    var rt; addEventListener('resize', function () { clearTimeout(rt); rt = setTimeout(bkFit, 150); });
+  }
   function fxItems() {
     document.querySelectorAll('.fx small').forEach(function (sm) {
       if (sm.dataset.bkfi) return; sm.dataset.bkfi = '1';
@@ -345,10 +399,12 @@
       + '#bkpill{position:fixed;left:50%;bottom:14px;transform:translateX(-50%);z-index:2147483646;padding:9px 16px;border-radius:20px;border:none;background:#f5a623;color:#0b1220;font:bold 14px sans-serif;box-shadow:0 3px 10px rgba(0,0,0,.5)}#bkpill[hidden]{display:none}'
     // 식 상자(.fx): 좁은 화면에서 기호 설명(small)은 식 아래 줄에서 시작하고, 「기호: 뜻」 한 항목은 중간에서 끊지 않는다
     css.textContent += '.fx small .bkfi{display:inline-block;max-width:100%;white-space:normal;vertical-align:top}'
-      + '@media (max-width:600px){.fx small{display:block;margin:.3em 0 0!important}}';
+      + '@media (max-width:600px){.fx small{display:block;margin:.3em 0 0!important}}'
+      + '.bknw{display:inline-block;max-width:100%;white-space:nowrap;vertical-align:baseline;text-indent:0}';
     document.head.appendChild(css);
     fxItems();
     if (location.pathname.indexOf('/bk/') === 0) return; // 앱이 만든 카드 화면은 자체 검색·듣기가 있음
+    bkWrap();
     topRow();
     if (/^\/ch\/\d+$/.test(location.pathname)) scriptButtons();
     setTimeout(function () {

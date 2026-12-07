@@ -339,7 +339,7 @@ function fmWrap(root){
 }
 /* 글줄 안의 짧은 식(「힘 = 질량 × 가속도(F = ma)」)은 끊지 않고, 긴 식은 「=」·「→」 앞에서만 끊는다. 숫자와 단위는 붙인다 */
 const nbU=v=>v.replace(/(\d)\s(?=(?:[A-Za-zμΩ℃°%]|㎡|㎥))/g,'$1\u00a0').replace(/( [=×÷+−≒≈→∝]) /g,'$1\u00a0'); // 숫자·단위 붙이기, 연산 기호는 뒤 항에 붙여 기호 앞에서만 줄바꿈
-const FCRE=/(?:\S|\u00a0)+(?:[ ](?:=|×|÷|\+|−|≒|≈|→|≤|≥|<|>|∝)[ \u00a0](?:\S|\u00a0)+)+/g,FCMAX=22;
+const FCRE=/(?:\S|\u00a0)+(?:[ ](?:=|×|÷|\+|−|≒|≈|→|≤|≥|<|>|∝)[ \u00a0](?:\S|\u00a0)+)+|[^\s]*\d+-\d+[^\s]*/g,FCMAX=22;  // \ub4a4\ucabd: \u300c(2-11)\u300d \uac19\uc740 \ucabd \ubc88\ud638\ub294 \u300c-\u300d\uc5d0\uc11c \ub04a\uc9c0 \uc54a\uac8c
 function fcWrap(el){
  if(el.dataset.fc||el.closest('svg,.bkfm,.fr,.frac,.sr'))return;el.dataset.fc='1';
  [...el.childNodes].forEach(n=>{
@@ -351,19 +351,31 @@ function fcWrap(el){
   while((m=FCRE.exec(v))){frag.appendChild(document.createTextNode(v.slice(last,m.index)));
    const parts=m[0].length<=FCMAX?[m[0]]:m[0].split(/\s(?=(?:=|→|≒|≈)\s)/);
    parts.forEach((t,j)=>{if(j)frag.appendChild(document.createTextNode(' '));
-    if(t.length<=FCMAX){const c=document.createElement('span');c.className='bkfc';c.textContent=t;frag.appendChild(c)}else frag.appendChild(document.createTextNode(t.replace(/([×÷+−≒≈→∝])\s/g,'$1\u00a0')))});
+    if(/[가-힣]/.test(t)&&!/[=×÷+−≒≈≤≥<>∝]|\d-\d/.test(t))frag.appendChild(document.createTextNode(t));else if(t.length<=FCMAX){const c=document.createElement('span');c.className='bkfc';c.textContent=t;frag.appendChild(c)}else frag.appendChild(document.createTextNode(t.replace(/([×÷+−≒≈→∝])\s/g,'$1\u00a0')))});
    last=m.index+m[0].length}
   frag.appendChild(document.createTextNode(v.slice(last)));n.replaceWith(frag)});
+ // A0) 「m₂v₂² → (」 분수 「)² = …」처럼 공백 하나 사이의 이웃 묶음과는 합친다
+ [...el.children].filter(e=>e.matches('.fr,.frac,.sr')&&!e.closest('.bkfc')).forEach(e=>{
+  const ws=x=>x&&x.nodeType===3&&!x.nodeValue.trim();let box=null;
+  const pv=e.previousSibling,pe=pv&&ws(pv)?pv.previousSibling:null;
+  if(pe&&pe.nodeType===1&&pe.matches('.bkfc')&&/[(\[=×÷+−≒≈→∝<>≤≥]\s*$/.test(pe.textContent)){box=pe;box.appendChild(pv);box.appendChild(e)}
+  const nx=e.nextSibling,ne=nx&&ws(nx)?nx.nextSibling:null;
+  if(ne&&ne.nodeType===1&&ne.matches('.bkfc')&&/^\s*[)\]]/.test(ne.textContent)){if(!box){box=document.createElement('span');box.className='bkfc';e.replaceWith(box);box.appendChild(e)}box.appendChild(nx);while(ne.firstChild)box.appendChild(ne.firstChild);ne.remove()}
+ });
  // A) 분수·루트·첨자 덩어리는 앞의 「X =」·「A ×」·「(」, 뒤의 「)²」·「.」와 한 덩어리로
  [...el.children].filter(e=>e.matches('.fr,.frac,.sr')).forEach(e=>{
   const pv=e.previousSibling,nx=e.nextSibling,box=document.createElement('span');box.className='bkfc';
   let pre=null,post=null;
-  if(pv&&pv.nodeType===3){const m=/(?:\S+\s)?(?:[=×÷+−≒≈→∝<>≤≥]\s?|[(\[]\s?)$|\S+$/.exec(pv.nodeValue);
+  if(pv&&pv.nodeType===3){const m=/(?:(?<=^|\s)[^\s가-힣]+\s)?(?:[=×÷+−≒≈→∝<>≤≥]\s?|[(\[]\s?)$|(?<=^|\s)[^\s가-힣]+$/.exec(pv.nodeValue);
    if(m&&m[0].trim()){pre=document.createTextNode(m[0]);pv.nodeValue=pv.nodeValue.slice(0,m.index)}}
   if(nx&&nx.nodeType===3){const m=/^[)\]]*[²³⁴⁵⁻¹⁰/0-9.,]*/.exec(nx.nodeValue);if(m&&m[0]){post=document.createTextNode(m[0]);nx.nodeValue=nx.nodeValue.slice(m[0].length)}}
   if(!pre&&!post)return;
   e.replaceWith(box);if(pre)box.appendChild(pre);box.appendChild(e);if(post)box.appendChild(post);
  });
+ // A1) 공백 하나 사이로 붙은 두 묶음: 뒤가 「)」로 시작하거나 앞이 「(」·연산 기호로 끝나면 합친다
+ for(let c=el.firstElementChild;c;){const nx=c.nextSibling,ne=nx&&nx.nodeType===3&&!nx.nodeValue.trim()?nx.nextSibling:null;
+  if(c.matches('.bkfc')&&ne&&ne.nodeType===1&&ne.matches('.bkfc')&&(/^\s*[)\]]/.test(ne.textContent)||/[(\[=×÷+−≒≈→∝<>≤≥]\s*$/.test(c.textContent))){c.appendChild(nx);while(ne.firstChild)c.appendChild(ne.firstChild);ne.remove();continue}
+  c=c.nextElementSibling}
  // B) 문단 끝의 짧은 낱말(3글자 이하)은 앞 낱말과 붙여 혼자 남지 않게
  if(/^(LI|P|DIV|TD|TH)$/.test(el.tagName)){const tw=document.createTreeWalker(el,NodeFilter.SHOW_TEXT);let t,lt=null;
   while((t=tw.nextNode()))if(t.nodeValue.trim()&&!t.parentElement.closest('svg,.fr,.frac,.sr,.k'))lt=t;

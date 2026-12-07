@@ -72,14 +72,39 @@ $('#busyCancel').addEventListener('click', () => {
   if (stopRun) stopRun(cancelError());
 });
 
+/* ---------- 안드로이드 앱(APK) 안에서 돌 때 ----------
+ * 앱은 기기 안의 작은 서버(127.0.0.1)로 이 파일들을 띄우고 window.PdfApp 을 넣어 준다. 저장·공유·백그라운드 알림은
+ * 웹뷰가 스스로 못 하므로 같은 서버의 /__app/ 주소로 앱에 부탁한다(인터넷으로 나가는 것은 없음).
+ */
+const APP = !!window.PdfApp;
+const appCall = async (path, body) => {
+  // 같은 기기의 다른 앱이 이 주소로 저장 등을 시키지 못하게, 앱이 웹뷰에만 알려 준 표(token)를 함께 보낸다
+  const headers = { 'X-App-Token': window.PdfApp.token() };
+  const r = await fetch('/__app/' + path, body ? { method: 'POST', body, headers } : { headers });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok || j.ok === false) throw new Error(j.error || `앱 기능 오류(${r.status})`);
+  return j;
+};
+
 /* ---------- 결과 표시·저장 ---------- */
 function download(name, bytes, type = 'application/pdf') {
+  if (APP) {
+    appCall(`save?name=${encodeURIComponent(name)}&type=${encodeURIComponent(type)}`, new Blob([bytes], { type }))
+      .then((j) => showNote(`저장했습니다: ${j.path || name}`), (e) => alert('저장 실패: ' + e.message));
+    return;
+  }
   const url = URL.createObjectURL(new Blob([bytes], { type }));
   const a = Object.assign(document.createElement('a'), { href: url, download: name });
   document.body.appendChild(a); a.click(); a.remove();
   setTimeout(() => URL.revokeObjectURL(url), 60000);
 }
 async function share(files) {
+  if (APP) {
+    try {
+      for (const f of files) await appCall(`share?name=${encodeURIComponent(f.name)}&type=${encodeURIComponent(f.type || 'application/pdf')}`, new Blob([f.bytes], { type: f.type || 'application/pdf' }));
+    } catch (e) { alert('공유 실패: ' + e.message); }
+    return;
+  }
   const fs = files.map((f) => new File([f.bytes], f.name, { type: f.type || 'application/pdf' }));
   if (!navigator.canShare || !navigator.canShare({ files: fs })) { alert('이 기기에서는 공유 기능을 쓸 수 없습니다. [저장]을 눌러 주세요.'); return; }
   try { await navigator.share({ files: fs }); } catch (e) { if (e.name !== 'AbortError') alert('공유 실패: ' + e.message); }
@@ -701,6 +726,7 @@ function bgToneUrl() {
 function bgRunStart() {
   if (bgRun.on) return;
   bgRun.on = true; bgRun.err = '';
+  if (APP) { appBg(true, '글자 인식 중', ''); return; } // 앱: 소리 대신 앱의 '앞쪽 서비스' 알림과 CPU 깨우기
   try {
     const el = bgRun.el || (bgRun.el = new Audio());
     el.loop = true; el.volume = 1; el.src = bgToneUrl();
@@ -716,9 +742,17 @@ function bgRunStart() {
 }
 // 알림창: 제목 = 쪽 진행, 둘째 줄 = 지금 하는 세부 단계와 그 단계를 시작한 시각(오래 멈춘 곳을 알 수 있게)
 let bgSub = { text: '', at: '' };
+// 앱: 알림 갱신은 1초에 한 번까지만(안드로이드는 너무 잦은 알림 갱신을 버림)
+let appBgLast = 0, appBgTimer = 0;
+function appBg(on, title, text) {
+  const send = () => { appBgLast = Date.now(); appCall(`bg?on=${on ? 1 : 0}&title=${encodeURIComponent(title)}&text=${encodeURIComponent(text)}`).catch(() => {}); };
+  clearTimeout(appBgTimer);
+  if (!on || Date.now() - appBgLast >= 1000) send(); else appBgTimer = setTimeout(send, 1000 - (Date.now() - appBgLast));
+}
 function bgRunInfo(msg) {
-  if (!('mediaSession' in navigator) || !window.MediaMetadata) return;
   const sub = bgSub.text ? `${bgSub.text} (${bgSub.at}부터)` : '백그라운드에서 계속 인식 중';
+  if (APP) { if (bgRun.on) appBg(true, msg || '글자 인식 중', sub); return; }
+  if (!('mediaSession' in navigator) || !window.MediaMetadata) return;
   try { navigator.mediaSession.metadata = new MediaMetadata({ title: 'PDF 도구 · ' + (msg || '글자 인식 중'), artist: sub }); } catch { /* 알림 표시는 없어도 됨 */ }
 }
 new MutationObserver(() => {
@@ -732,10 +766,11 @@ function bgRunStop() {
   if (!bgRun.on) return;
   bgRun.on = false;
   bgSub = { text: '', at: '' };
+  if (APP) { appBg(false, '', ''); return; }
   if (bgRun.el) { bgRun.el.onpause = null; bgRun.el.pause(); bgRun.el.removeAttribute('src'); bgRun.el.load(); }
   if ('mediaSession' in navigator) { try { navigator.mediaSession.metadata = null; navigator.mediaSession.playbackState = 'none'; } catch { /* 무시 */ } }
 }
-const bgRunning = () => bgRun.on && bgRun.el && !bgRun.el.paused && !bgRun.err;
+const bgRunning = () => (APP ? bgRun.on : bgRun.on && bgRun.el && !bgRun.el.paused && !bgRun.err);
 // 화면 꺼짐 막기(Screen Wake Lock). 페이지가 가려지면 브라우저가 풀어 버리므로(W3C Screen Wake Lock 명세) 다시 보이면 다시 건다.
 const awake = { lock: null, want: false, pending: false };
 async function keepAwake(on) {
@@ -760,7 +795,9 @@ let ocrRunning = false, hiddenAt = 0, noteExtra = '';
 function showBusyNote(extra = '') {
   const n = $('#busyNote');
   noteExtra = extra;
-  n.textContent = (extra ? extra + ' ' : '') + (bgRunning()
+  n.textContent = (extra ? extra + ' ' : '') + (bgRunning() && APP
+    ? '다른 앱으로 가거나 화면을 꺼도 계속 인식합니다(알림창에 \'PDF 도구\' 진행 알림이 뜹니다).'
+    : bgRunning()
     ? '다른 앱으로 가거나 화면을 꺼도 계속 인식합니다(알림창에 \'PDF 도구\' 재생 표시가 뜹니다 — 멈추지 않게 거의 들리지 않는 낮은 소리를 트는 것이니 그 재생을 멈추지 마세요).'
     : '인식하는 동안 이 화면을 켜 두세요' + (awake.lock ? '(화면이 저절로 꺼지지 않게 해 두었습니다)' : '') + '. 다른 앱으로 가면 잠시 뒤 멈추고, 돌아오면 이어서 합니다.') +
     ' 끝낸 쪽은 이 기기에 저장되어 앱이 닫혀도 다시 열어 이어서 할 수 있습니다.';
@@ -1732,7 +1769,11 @@ function startOcr(resume) {
 }
 
 /* ---------- 오프라인(서비스 워커) ---------- */
-if ('serviceWorker' in navigator) {
+if (APP) {
+  // 앱에는 파일이 모두 들어 있어 서비스 워커(오프라인 저장)가 필요 없다 — 저장 공간을 두 번 쓰지 않게 등록하지 않는다
+  $('#offline').textContent = '앱 · 인터넷 없이 동작'; $('#offline').classList.add('ready');
+  appCall('info').then((j) => { if (j.version) $('#appVersion').textContent = ` · 앱 버전 ${j.version}`; }).catch(() => {});
+} else if ('serviceWorker' in navigator) {
   const hadController = !!navigator.serviceWorker.controller; // 이미 설치된 앱을 여는 경우
   const showVersion = (v) => { if (v) $('#appVersion').textContent = ` · 버전 ${v.slice(0, 7)}`; };
   navigator.serviceWorker.addEventListener('message', (e) => {

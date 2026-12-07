@@ -1,7 +1,7 @@
 """sw.js 를 생성한다: 앱의 모든 파일을 오프라인 캐시 목록에 넣고, 내용 해시로 버전을 정한다."""
 import hashlib, os, json
 root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-skip_dirs = {'tools', '.git'}
+skip_dirs = {'tools', '.git', 'android'}  # android: APK 만들기용 원본(웹 앱 파일 아님)
 files = []
 for d, ds, fs in os.walk(root):
     ds[:] = sorted(x for x in ds if x not in skip_dirs)

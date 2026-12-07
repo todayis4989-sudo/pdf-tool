@@ -2,4 +2,5 @@
 <resources>
     <color name="bg">#f3f4f6</color>
     <color name="brand">#1e8f5a</color>
+    <color name="logo_bg">#12151a</color>
 </resources>

@@ -256,12 +256,96 @@
 
   // 휴대폰 「뒤로」: 카드 파일 첫 화면에서도 펼친 Claude 질문 칸 → 검색 결과 순서로 닫는다(앱이 먼저 묻는다)
   window.__back = function () {
+    var ca = document.querySelector('.cask:not([hidden])');
+    if (ca) { ca.hidden = true; return true; }
     var row = document.querySelector('.srow.open');
     if (row) { var ta = row.querySelector('textarea'); if (ta) ta.blur(); row.classList.remove('open'); return true; }
     var H = $('home'), hq = $('hq');
     if (H && !H.hidden && hq && hq.value.trim()) { hq.value = ''; hq.dispatchEvent(new Event('input', { bubbles: true })); hq.blur(); scrollTo(0, 0); return true; }
     return false;
   };
+
+  /* ── 카드마다 「Claude」 단추: 누르면 그 카드 밑에 질문 칸이 열리고,
+   *    보낼 때 그 카드를 짧게 요약(제목·카드 질문·답 앞부분·근거 쪽)해 붙여 Claude 프로젝트의 새 대화로 연다.
+   *    카드 파일 안 함수는 밖에서 못 부르므로 프로젝트 번호(PID)만 스크립트 글에서 읽는다. */
+  var CPID = null;
+  function cardAskReady() {
+    if (CPID === null) { CPID = ''; var ss = document.scripts; for (var i = 0; i < ss.length; i++) { var m = /const PID\s*=\s*["']([0-9a-f-]{36})["']/.exec(ss[i].textContent); if (m) { CPID = m[1]; break; } } }
+    return !!CPID;
+  }
+  function one(t) { return String(t || '').replace(/\s+/g, ' ').trim(); }
+  // 답 글을 한 줄 글로: 분수는 (분자)/(분모), 위첨자는 ^, 그림·단추는 뺀다
+  function flat(el) {
+    var c = el.cloneNode(true);
+    [].forEach.call(c.querySelectorAll('svg,img,figure,button,.ibox,script,style'), function (x) { x.remove(); });
+    [].forEach.call(c.querySelectorAll('sup'), function (x) { x.replaceWith('^' + one(x.textContent)); });
+    [].forEach.call(c.querySelectorAll('.frac,.fr'), function (f) {
+      var k = f.children; if (k.length >= 2) f.replaceWith('(' + one(k[0].textContent) + ')/(' + one(k[k.length - 1].textContent) + ')');
+    });
+    [].forEach.call(c.querySelectorAll('li,p,div,br,tr'), function (x) { x.append(' '); });
+    return c.textContent;
+  }
+  function cardPrompt(card, q) {
+    var qt = card.querySelector('.qt'), hb = qt && qt.querySelector('b'), ab = card.querySelector('.ab'), pg = card.querySelector('.meta .pg');
+    var head = one(hb ? hb.textContent : (card.dataset.id || '').split('|')[0]), ask = one(qt ? qt.textContent : '').replace(head, '').trim();
+    var ans = one(ab ? flat(ab) : ''); if (ans.length > 300) ans = ans.slice(0, 300) + '…';
+    var t = ''; try { t = one(document.title); } catch (e) {}
+    var src = pg ? one(pg.textContent).replace(/^근거\s*:\s*/, '').replace(/\s*↗$/, '') : '';
+    var L = ['[' + t + '] ' + head + (src ? ' (' + src + ')' : '')];
+    if (ask) L.push('카드 질문: ' + ask);
+    if (ans) L.push('카드 답 요약: ' + ans);
+    L.push('질문: ' + q);
+    return L.join('\n');
+  }
+  function cardCopy(t) {
+    try { var x = document.createElement('textarea'); x.value = t; x.setAttribute('readonly', ''); x.style.cssText = 'position:fixed;left:-9999px;opacity:0'; document.body.appendChild(x); x.select(); var ok = document.execCommand('copy'); x.remove(); if (ok) return true; } catch (e) {}
+    try { navigator.clipboard.writeText(t); return true; } catch (e) { return false; }
+  }
+  function cardSend(card, ta) {
+    var q = ta.value.trim(); if (!q) { ta.focus(); return; }
+    var p = cardPrompt(card, q), ok = cardCopy(p);
+    var a = document.createElement('a'); a.href = 'https://claude.ai/new?q=' + encodeURIComponent(p) + '&project=' + CPID; a.target = '_blank'; a.rel = 'noopener';
+    document.body.appendChild(a); a.click(); a.remove();
+    note('이 카드와 함께 Claude 새 대화를 열었습니다' + (ok ? ' (질문 복사해 둠)' : ''));
+    ta.value = ''; ta.blur(); ta.closest('.cask').hidden = true;
+  }
+  function cardAskAdd() {
+    if (!cardAskReady()) return;
+    var ones = document.querySelectorAll('.card .meta .one:not([data-ca])');
+    for (var i = 0; i < ones.length; i++) {
+      var one = ones[i]; one.setAttribute('data-ca', '1');
+      var b = document.createElement('button'); b.type = 'button'; b.className = 'b1 cab'; b.textContent = 'Claude';
+      one.appendChild(b);
+    }
+  }
+  document.addEventListener('click', function (e) {
+    var b = e.target && e.target.closest && e.target.closest('.cab'); if (!b) return;
+    e.preventDefault(); e.stopPropagation();
+    var card = b.closest('.card'), meta = b.closest('.meta'), box = card.querySelector('.cask');
+    if (!box) {
+      box = document.createElement('div'); box.className = 'cask';
+      box.innerHTML = '<textarea rows="2" placeholder="이 카드에 대해 Claude에게 질문" aria-label="이 카드에 대해 Claude에게 질문" enterkeyhint="send"></textarea><button type="button" class="cago">Claude 열기</button>';
+      meta.after(box);
+      var ta = box.firstChild, go = box.lastChild;
+      go.addEventListener('pointerdown', function (x) { x.preventDefault(); });
+      go.onclick = function () { cardSend(card, ta); };
+      ta.addEventListener('keydown', function (x) { if (x.key === 'Enter' && !x.shiftKey && !x.isComposing) { x.preventDefault(); cardSend(card, ta); } });
+      ta.addEventListener('click', function (x) { x.stopPropagation(); });
+    } else box.hidden = !box.hidden;
+    if (!box.hidden) box.querySelector('textarea').focus();
+  }, true);
+  addEventListener('DOMContentLoaded', function () {
+    if (!cardAskReady()) return;
+    var st = document.createElement('style');
+    st.textContent = '.cab{color:#e8a33d!important;border-color:#e8a33d!important}'
+      + '.cask{display:flex;gap:6px;align-items:flex-end;margin:8px 0 4px}'
+      + '.cask[hidden]{display:none}'
+      + '.cask textarea{flex:1 1 auto;min-width:0;font:inherit;font-size:15px;line-height:1.4;padding:8px 10px;border-radius:10px;border:1px solid var(--line,#3a4f7a);background:var(--bg,#111a2e);color:var(--fg,#e6edf7);resize:vertical}'
+      + '.cask .cago{flex:none;font:inherit;font-size:14px;font-weight:700;padding:9px 12px;border-radius:10px;border:0;background:#e8a33d;color:#15120a;cursor:pointer}';
+    document.head.appendChild(st);
+    cardAskAdd();
+    new MutationObserver(function () { clearTimeout(cardAskAdd.t); cardAskAdd.t = setTimeout(cardAskAdd, 60); }).observe(document.body, { childList: true, subtree: true });
+  });
 
   window.__cardApp = {
     // 서비스가 보내는 연속 듣기 진행 상황

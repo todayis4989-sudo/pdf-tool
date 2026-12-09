@@ -300,7 +300,7 @@ public class ReaderService extends Service implements TextToSpeech.OnInitListene
             boolean lastUnit = lastCard && ui == c.u.size() - 1;
             String base = "g" + gen + ":" + ci + ":" + ui;
             if (!u.t.isEmpty()) {
-                tts.speak(u.t, TextToSpeech.QUEUE_ADD, new Bundle(), base + ":t");
+                tts.speak(say(u.t), TextToSpeech.QUEUE_ADD, new Bundle(), base + ":t");
                 lastId = base + ":t";
             }
             int p = lastUnit ? 0 : u.p;
@@ -458,7 +458,7 @@ public class ReaderService extends Service implements TextToSpeech.OnInitListene
             String t = parts[k].trim();
             String base = TAG_SINGLE_PREFIX + gen + ":" + id + ":" + (n++);
             if (!t.isEmpty()) {
-                tts.speak(t, TextToSpeech.QUEUE_ADD, new Bundle(), base);
+                tts.speak(say(t), TextToSpeech.QUEUE_ADD, new Bundle(), base);
                 last = base;
             }
             if (k < parts.length - 1) {
@@ -796,4 +796,11 @@ public class ReaderService extends Service implements TextToSpeech.OnInitListene
     public IBinder onBind(Intent intent) {
         return null;
     }
+
+    /** 음성 엔진이 못 읽는 기호를 말로: 편미분 기호 ∂ → 「라운드」 */
+    static String say(String t) {
+        if (t == null || t.indexOf('\u2202') < 0) return t;
+        return t.replaceAll("\\s*\u2202\\s*", " 라운드 ").replaceAll(" {2,}", " ").trim();
+    }
+
 }

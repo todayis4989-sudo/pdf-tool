@@ -797,10 +797,10 @@ public class ReaderService extends Service implements TextToSpeech.OnInitListene
         return null;
     }
 
-    /** 음성 엔진이 못 읽는 기호를 말로: 편미분 기호 ∂ → 「라운드」 */
+    /** 편미분 기호는 「라운드」로 읽는다: 기호 ∂ 와, 카드 파일 읽기 글에 이미 적힌 「파셜」 모두 */
     static String say(String t) {
-        if (t == null || t.indexOf('\u2202') < 0) return t;
-        return t.replaceAll("\\s*\u2202\\s*", " 라운드 ").replaceAll(" {2,}", " ").trim();
+        if (t == null || (t.indexOf('\u2202') < 0 && t.indexOf("파셜") < 0)) return t;
+        return t.replaceAll("\\s*\u2202\\s*", " 라운드 ").replace("파셜", "라운드").replaceAll(" {2,}", " ").trim();
     }
 
 }

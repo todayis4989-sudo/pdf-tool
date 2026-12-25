@@ -25,8 +25,8 @@ public final class LocalServer {
     public interface Assets { InputStream open(String path) throws IOException; }
 
     public interface Handler {
-        /** 반환: JSON 문자열. 실패는 예외로. */
-        String handle(String action, Map<String, String> q, byte[] body) throws Exception;
+        /** 반환: JSON 문자열. 실패는 예외로. body 는 본문(length 바이트)을 차례로 읽는 흐름 — 큰 영상도 메모리에 다 올리지 않고 바로 옮겨 쓴다. */
+        String handle(String action, Map<String, String> q, InputStream body, long length) throws Exception;
     }
 
     private final Assets assets;
@@ -106,21 +106,14 @@ public final class LocalServer {
             path = URLDecoder.decode(path.replace("+", "%2B"), "UTF-8");
 
             if (path.startsWith("/__app/")) {
-                byte[] body = new byte[0];
                 String cl = headers.get("content-length");
-                if (cl != null) {
-                    int n = Integer.parseInt(cl);
-                    body = new byte[n];
-                    int off = 0;
-                    while (off < n) {
-                        int r = in.read(body, off, n - off);
-                        if (r < 0) throw new IOException("본문이 끊김");
-                        off += r;
-                    }
-                }
+                long n = cl == null ? 0 : Long.parseLong(cl);
                 if (!token.equals(headers.get("x-app-token"))) { json(out, 403, "{\"ok\":false,\"error\":\"허용되지 않은 요청\"}"); return; }
+                Bounded body = new Bounded(in, n);
                 try {
-                    json(out, 200, handler.handle(path.substring(7), parseQuery(query), body));
+                    String res = handler.handle(path.substring(7), parseQuery(query), body, n);
+                    body.drain();
+                    json(out, 200, res);
                 } catch (Exception e) {
                     json(out, 500, "{\"ok\":false,\"error\":" + quote(String.valueOf(e.getMessage())) + "}");
                 }
@@ -145,6 +138,26 @@ public final class LocalServer {
             out.flush();
         } catch (Exception ignored) {
             // 웹뷰가 연결을 먼저 끊는 등 — 다음 요청에는 영향 없음
+        }
+    }
+
+    /** 본문 길이만큼만 읽게 하는 흐름(다음 요청 자료까지 읽지 않도록) */
+    public static final class Bounded extends InputStream {
+        private final InputStream in; private long left;
+        Bounded(InputStream in, long n) { this.in = in; this.left = n; }
+        @Override public int read() throws IOException { if (left <= 0) return -1; int c = in.read(); if (c >= 0) left--; return c; }
+        @Override public int read(byte[] b, int o, int l) throws IOException {
+            if (left <= 0) return -1;
+            int r = in.read(b, o, (int) Math.min(l, left));
+            if (r < 0) throw new IOException("본문이 끊김");
+            left -= r; return r;
+        }
+        void drain() throws IOException { byte[] b = new byte[8192]; while (read(b, 0, b.length) > 0) { } }
+        public long copyTo(OutputStream o) throws IOException {
+            byte[] b = new byte[65536]; long t = 0; int r;
+            while ((r = read(b, 0, b.length)) > 0) { o.write(b, 0, r); t += r; }
+            if (left > 0) throw new IOException("본문이 끊김");
+            return t;
         }
     }
 

@@ -22,6 +22,7 @@
   <button role="tab" data-tab="split">쪼개기</button>
   <button role="tab" data-tab="photo">사진→PDF</button>
   <button role="tab" data-tab="ocr">글자 인식</button>
+  <button role="tab" data-tab="video">영상</button>
 </nav>
 
 <main>
@@ -98,6 +99,21 @@
     <div id="ocrPages" class="pages"></div>
   </section>
 
+  <!-- 영상 쪼개기 -->
+  <section id="video" class="panel">
+    <label class="btn primary block">쪼갤 영상 선택<input type="file" id="videoFile" accept="video/mp4,video/quicktime,video/3gpp,.mp4,.mov,.m4v,.3gp" hidden></label>
+    <p id="videoInfo" class="info">MP4·MOV 영상을 선택하세요. (갤럭시·아이폰으로 찍은 영상)</p>
+    <fieldset>
+      <legend>쪼개는 방법</legend>
+      <label class="opt">용량 단위로 (파일 하나당 최대)
+        <span class="inline"><input id="videoSize" type="number" min="0.1" step="any" value="100" inputmode="decimal">
+        <select id="videoUnit"><option>KB</option><option selected>MB</option><option>GB</option></select> 이하</span></label>
+      <p class="hint">다시 인코딩하지 않고 잘라 붙이므로 화질·소리가 원본 그대로이고 빠릅니다. 조각마다 따로 재생됩니다. 영상은 키프레임(보통 1~2초 간격) 자리에서만 자를 수 있어 조각 크기는 한도보다 조금 작게 나옵니다. 만든 뒤 실제 크기를 재서 한도를 넘지 않게 합니다(1 MB = 1,048,576 바이트). 키프레임 사이 한 구간만으로 한도를 넘으면 그 구간 혼자 한 조각으로 만들고 알려 드립니다.</p>
+    </fieldset>
+    <label class="field">저장할 파일 이름 앞부분<input id="videoName" placeholder="영상"></label>
+    <button id="videoRun" class="btn primary block">영상 쪼개기</button>
+  </section>
+
   <!-- 결과 -->
   <section id="result" class="result" hidden>
     <h2>결과</h2>
@@ -152,6 +168,7 @@
 <script src="preprocess.js"></script>
 <script src="imgpdf.js"></script>
 <script src="scan.js"></script>
+<script src="mp4cut.js"></script>
 <script type="module" src="app.js"></script>
 </body>
 </html>

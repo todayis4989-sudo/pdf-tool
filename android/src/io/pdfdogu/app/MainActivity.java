@@ -126,13 +126,14 @@ public class MainActivity extends Activity {
     }
 
     /** /__app/ 요청 처리(기기 안 서버의 요청 스레드에서 불림) */
-    private String handle(String act, Map<String, String> q, byte[] body) throws Exception {
+    private String handle(String act, Map<String, String> q, java.io.InputStream body, long len) throws Exception {
         switch (act) {
             case "info": {
                 String v = getPackageManager().getPackageInfo(getPackageName(), 0).versionName;
                 return "{\"ok\":true,\"version\":" + LocalServer.quote(v) + "}";
             }
             case "save": {
+                if (len <= 0) throw new Exception("저장할 내용이 비어 있습니다");
                 String name = safeName(q.get("name"));
                 ContentValues cv = new ContentValues();
                 cv.put(MediaStore.MediaColumns.DISPLAY_NAME, name);
@@ -140,7 +141,8 @@ public class MainActivity extends Activity {
                 cv.put(MediaStore.MediaColumns.RELATIVE_PATH, "Download/PDF도구");
                 Uri u = getContentResolver().insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, cv);
                 if (u == null) throw new Exception("다운로드 폴더에 파일을 만들지 못했습니다");
-                try (OutputStream o = getContentResolver().openOutputStream(u)) { o.write(body); }
+                try (OutputStream o = getContentResolver().openOutputStream(u)) { ((LocalServer.Bounded) body).copyTo(o); }
+                catch (Exception e) { getContentResolver().delete(u, null, null); throw e; } // 덜 쓴 파일은 남기지 않음
                 return "{\"ok\":true,\"path\":" + LocalServer.quote("다운로드/PDF도구/" + name) + "}";
             }
             case "share": {
@@ -148,7 +150,7 @@ public class MainActivity extends Activity {
                 File dir = new File(getCacheDir(), "share");
                 dir.mkdirs();
                 File f = new File(dir, name);
-                try (FileOutputStream o = new FileOutputStream(f)) { o.write(body); }
+                try (FileOutputStream o = new FileOutputStream(f)) { ((LocalServer.Bounded) body).copyTo(o); }
                 Uri u = Uri.parse("content://" + ShareProvider.AUTH + "/" + Uri.encode(name));
                 Intent i = new Intent(Intent.ACTION_SEND)
                         .setType(q.containsKey("type") ? q.get("type") : "application/pdf")

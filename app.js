@@ -87,16 +87,25 @@ const appCall = async (path, body) => {
 };
 
 /* ---------- 결과 표시·저장 ---------- */
+// 잠깐 떴다 사라지는 알림(결과 목록은 그대로 두어 다른 파일도 이어서 저장할 수 있게)
+let toastTimer = 0;
+function toast(msg) {
+  let t = $('#toast');
+  if (!t) { t = Object.assign(document.createElement('div'), { id: 'toast', className: 'toast' }); t.setAttribute('role', 'status'); document.body.appendChild(t); }
+  t.textContent = msg; t.hidden = false;
+  clearTimeout(toastTimer); toastTimer = setTimeout(() => { t.hidden = true; }, 3500);
+}
 function download(name, bytes, type = 'application/pdf') {
   if (APP) {
-    appCall(`save?name=${encodeURIComponent(name)}&type=${encodeURIComponent(type)}`, new Blob([bytes], { type }))
-      .then((j) => showNote(`저장했습니다: ${j.path || name}`), (e) => alert('저장 실패: ' + e.message));
-    return;
+    toast(`저장하는 중: ${name}`);
+    return appCall(`save?name=${encodeURIComponent(name)}&type=${encodeURIComponent(type)}`, new Blob([bytes], { type }))
+      .then((j) => { toast(`저장했습니다: ${j.path || name}`); return true; }, (e) => { alert('저장 실패: ' + e.message); return false; });
   }
   const url = URL.createObjectURL(new Blob([bytes], { type }));
   const a = Object.assign(document.createElement('a'), { href: url, download: name });
   document.body.appendChild(a); a.click(); a.remove();
   setTimeout(() => URL.revokeObjectURL(url), 60000);
+  return Promise.resolve(true);
 }
 async function share(files) {
   if (APP) {
@@ -115,7 +124,8 @@ function showResult(files, msg, extraHtml = '') {
   $('#resultMsg').innerHTML = msg + extraHtml;
   const acts = $('#resultActions'); acts.innerHTML = '';
   const list = $('#resultList'); list.innerHTML = '';
-  if (files.length > 1) {
+  const fsize = (f) => (f.bytes.size !== undefined ? f.bytes.size : f.bytes.length); // 영상 조각은 Blob
+  if (files.length > 1 && !files.noZip) {
     const z = document.createElement('button'); z.className = 'btn primary'; z.textContent = `ZIP 한 파일로 모두 저장 (${files.length}개)`;
     z.onclick = () => {
       const obj = {}; files.forEach((f) => (obj[f.name] = [f.bytes, { level: 0 }])); // level 0 = 압축 없이 그대로 담기
@@ -124,15 +134,29 @@ function showResult(files, msg, extraHtml = '') {
     };
     acts.appendChild(z);
   }
-  if (navigator.canShare) {
+  if (files.length > 1 && files.noZip) {
+    const z = document.createElement('button'); z.className = 'btn primary'; z.textContent = `모두 저장 (${files.length}개)`;
+    z.onclick = async () => {
+      z.disabled = true;
+      for (const [i, f] of files.entries()) {
+        z.textContent = `저장 중 ${i + 1} / ${files.length}`;
+        if (!(await download(f.name, f.bytes, f.type))) break;
+        if (!APP) await new Promise((r) => setTimeout(r, 400)); // 브라우저가 연속 내려받기를 하나씩 받도록
+      }
+      z.disabled = false; z.textContent = `모두 저장 (${files.length}개)`;
+    };
+    acts.appendChild(z);
+  }
+  if (navigator.canShare || APP) {
     const s = document.createElement('button'); s.className = 'btn'; s.textContent = files.length > 1 ? '모두 공유' : '공유';
     s.onclick = () => share(files); acts.appendChild(s);
   }
   files.forEach((f) => {
     const li = document.createElement('li');
-    li.innerHTML = `<span class="fn">${esc(f.name)}</span><span class="sz">${fmtSize(f.bytes.length)}</span>`;
+    li.innerHTML = `<span class="fn">${esc(f.name)}</span><span class="sz">${fmtSize(fsize(f))}${f.note ? ' · ' + esc(f.note) : ''}</span>`;
     const b = document.createElement('button'); b.className = 'btn small'; b.textContent = '저장';
-    b.onclick = () => download(f.name, f.bytes, f.type); li.appendChild(b); list.appendChild(li);
+    b.onclick = async () => { b.disabled = true; if (await download(f.name, f.bytes, f.type)) b.textContent = '저장됨 ✓'; b.disabled = false; };
+    li.appendChild(b); list.appendChild(li);
   });
   box.hidden = false;
   box.scrollIntoView({ behavior: 'smooth', block: 'start' });
@@ -246,6 +270,46 @@ $('#splitRun').addEventListener('click', () => {
         extra = `<p class="warn">※ 다음 쪽은 한 쪽만으로도 지정 용량을 넘어 그 쪽 혼자 한 파일로 만들었습니다(화질을 낮추지 않기 위해 줄이지 않음): ${r.oversize.join(', ')}쪽</p>`;
     }
     showResult(files, `쪼개기 완료: 파일 ${files.length}개`, extra);
+  });
+});
+
+/* ---------- 영상 쪼개기 ----------
+ * mp4cut.js: 다시 인코딩하지 않고 키프레임 자리에서 잘라, 조각마다 목차(moov)를 새로 만들어 따로 재생되게 한다. */
+let videoSrc = null;
+const fmtTime = (sec) => { sec = Math.max(0, Math.round(sec)); const h = Math.floor(sec / 3600), m = Math.floor(sec / 60) % 60, x = sec % 60;
+  return (h ? h + ':' + String(m).padStart(2, '0') : m) + ':' + String(x).padStart(2, '0'); };
+$('#videoFile').addEventListener('change', async (ev) => {
+  const f = ev.target.files[0]; ev.target.value = '';
+  if (!f) return;
+  videoSrc = null;
+  await run('영상 읽는 중…', async () => {
+    const info = await window.Mp4Cut.open(f);
+    videoSrc = info;
+    $('#videoInfo').textContent = `${f.name} · ${fmtTime(info.duration)} · ${fmtSize(f.size)}` +
+      (info.hasVideo ? ` · ${Math.round(info.width)}×${Math.round(info.height)} · 키프레임 ${info.keys.length}개` : ' · 소리만 있음');
+    $('#videoName').placeholder = f.name.replace(/\.[^.]+$/, '');
+  });
+});
+$('#videoRun').addEventListener('click', () => {
+  if (!videoSrc) return alert('먼저 영상을 선택하세요.');
+  const mult = { KB: 1024, MB: 1048576, GB: 1073741824 }[$('#videoUnit').value];
+  const limit = Math.floor(parseFloat($('#videoSize').value) * mult);
+  if (!(limit > 0)) return alert('용량을 올바르게 입력하세요.');
+  const info = videoSrc, name = info.file.name;
+  const ext = (name.match(/\.(mp4|mov|m4v|3gp)$/i) || [, 'mp4'])[1].toLowerCase();
+  const base = ($('#videoName').value.trim() || name.replace(/\.[^.]+$/, '')).replace(/\.(mp4|mov|m4v|3gp)$/i, '');
+  run('영상 쪼개는 중…', async () => {
+    await new Promise((r) => setTimeout(r, 30)); // 진행 화면이 먼저 그려지게
+    const r = window.Mp4Cut.plan(info, limit);
+    const w = String(r.pieces.length).length;
+    const files = r.pieces.map((p, i) => ({ name: `${base}_${String(i + 1).padStart(Math.max(2, w), '0')}.${ext}`, bytes: p.blob, type: p.blob.type,
+      note: `${fmtTime(p.start)}~${fmtTime(p.end)}` }));
+    files.noZip = true; // 영상은 이미 압축된 데이터라 zip으로 묶어도 줄지 않고 메모리만 많이 쓴다
+    let extra = '';
+    if (r.oversize.length)
+      extra = `<p class="warn">※ ${r.oversize.join(', ')}번 조각은 키프레임 사이 한 구간만으로도 한도를 넘어, 화질을 낮추지 않고 그대로 두었습니다.</p>`;
+    if (r.pieces.length === 1) extra += '<p class="hint">영상 전체가 한도 이하라 한 조각입니다.</p>';
+    showResult(files, `영상 쪼개기 완료: 파일 ${files.length}개 (원본 ${fmtSize(info.file.size)})`, extra);
   });
 });
 

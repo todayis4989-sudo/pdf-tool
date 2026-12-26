@@ -367,6 +367,7 @@
     }
     const out = new Uint8ClampedArray(w * h * 4);
     const gray = mode !== 'color';
+    const tint = gray ? null : paperTint(rgba, w, h, bg, f, bw, bh, r * 2);
     for (let y = 0; y < h; y++) {
       const fy = Math.min(bh - 1, Math.max(0, (y + 0.5) / f - 0.5)), y0 = fy | 0, y1 = Math.min(bh - 1, y0 + 1), ty = fy - y0;
       for (let x = 0; x < w; x++) {
@@ -375,7 +376,20 @@
         const k = 255 / Math.max(b, 1);
         const i = (y * w + x) * 4;
         if (gray) { const v = lum(rgba, i) * k; out[i] = out[i + 1] = out[i + 2] = v; }
-        else { out[i] = rgba[i] * k; out[i + 1] = rgba[i + 1] * k; out[i + 2] = rgba[i + 2] * k; }
+        else {
+          // 자리마다 다른 종이 색기(그림자 경계의 누런 기 등)까지 나눠 없앤다
+          const w00 = (1 - tx) * (1 - ty), w10 = tx * (1 - ty), w01 = (1 - tx) * ty, w11 = tx * ty;
+          const a = y0 * bw + x0, c = y0 * bw + x1, d = y1 * bw + x0, e = y1 * bw + x1;
+          const mix = (t) => t[a] * w00 + t[c] * w10 + t[d] * w01 + t[e] * w11;
+          let R = rgba[i] * k / mix(tint[0]), G = rgba[i + 1] * k / mix(tint[1]), B = rgba[i + 2] * k / mix(tint[2]);
+          // 거의 흰 무채색(뒷면 비침·종이 결)은 부드럽게 흰색으로. 색 글씨·형광펜(색기 있음)과 연필(더 어두움)은 건드리지 않는다
+          const mn = Math.min(R, G, B), ch = Math.max(R, G, B) - mn;
+          if (mn > 228 && ch < 16) {
+            let t = Math.min(1, (mn - 228) / 14) * Math.min(1, (16 - ch) / 6); t = t * t * (3 - 2 * t);
+            R += (255 - R) * t; G += (255 - G) * t; B += (255 - B) * t;
+          }
+          out[i] = R; out[i + 1] = G; out[i + 2] = B;
+        }
         out[i + 3] = 255;
       }
     }
@@ -388,6 +402,48 @@
       for (let j = 0; j < b.length; j++) out[j * 4] = out[j * 4 + 1] = out[j * 4 + 2] = b[j];
     }
     return out;
+  }
+
+  /**
+   * 종이의 색기 지도(칸마다 R·G·B ÷ 밝기). 글씨를 뺀 종이 화소만 쓰고, 종이의 보통 색에서 크게 벗어난 화소
+   * (형광펜·도장·색 그림)는 빼서 그 색이 지워지지 않게 한다. 반환: [R, G, B] 비율 지도 셋
+   */
+  function paperTint(rgba, w, h, bg, f, bw, bh, R) {
+    const cr = new Float32Array(bw * bh), cg = new Float32Array(bw * bh), cb = new Float32Array(bw * bh), cn = new Float32Array(bw * bh);
+    const hist = [new Float64Array(64), new Float64Array(64)]; // R/L, B/L 분포로 종이의 보통 색을 정한다
+    const bin = (v) => Math.max(0, Math.min(63, Math.floor((v - 0.6) / 0.0125)));
+    const each = (fn) => {
+      for (let y = 0; y < bh; y++) for (let x = 0; x < bw; x++) {
+        const j = y * bw + x, b = bg[j];
+        for (let yy = y * f; yy < Math.min(h, y * f + f); yy += 2) for (let xx = x * f; xx < Math.min(w, x * f + f); xx += 2) {
+          const i = (yy * w + xx) * 4, v = lum(rgba, i);
+          if (v > b * 0.85 && v > 20) fn(j, i, v);
+        }
+      }
+    };
+    each((j, i, v) => { hist[0][bin(rgba[i] / v)]++; hist[1][bin(rgba[i + 2] / v)]++; });
+    const med = (H) => { let t = 0; for (const v of H) t += v; let a = 0; for (let k = 0; k < 64; k++) { a += H[k]; if (a >= t / 2) return 0.6 + (k + 0.5) * 0.0125; } return 1; };
+    const mr = med(hist[0]), mb = med(hist[1]);
+    each((j, i, v) => {
+      const pr = rgba[i] / v, pb = rgba[i + 2] / v;
+      if (Math.abs(pr - mr) > 0.07 || Math.abs(pb - mb) > 0.1) return;
+      cr[j] += pr; cg[j] += rgba[i + 1] / v; cb[j] += pb; cn[j]++;
+    });
+    const W1 = bw + 1, sum = (a) => {
+      const I = new Float64Array(W1 * (bh + 1));
+      for (let y = 0; y < bh; y++) { let q = 0; for (let x = 0; x < bw; x++) { q += a[y * bw + x]; I[(y + 1) * W1 + x + 1] = I[y * W1 + x + 1] + q; } }
+      return I;
+    };
+    const In = sum(cn), mg = Math.max(0.5, (1 - 0.299 * mr - 0.114 * mb) / 0.587);
+    return [[cr, mr], [cg, mg], [cb, mb]].map(([a, m]) => {
+      const I = sum(a), o = new Float32Array(bw * bh);
+      for (let y = 0; y < bh; y++) for (let x = 0; x < bw; x++) {
+        const x0 = Math.max(0, x - R), x1 = Math.min(bw, x + R + 1), y0 = Math.max(0, y - R), y1 = Math.min(bh, y + R + 1);
+        const B = (J) => J[y1 * W1 + x1] - J[y0 * W1 + x1] - J[y1 * W1 + x0] + J[y0 * W1 + x0], n = B(In);
+        o[y * bw + x] = (B(I) + m * 20) / (n + 20); // 종이 화소가 거의 없는 자리는 보통 색으로
+      }
+      return o;
+    });
   }
 
   /* ---------- 휜 종이 펴기 ---------- */

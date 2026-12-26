@@ -93,10 +93,135 @@
     return plausible(quad, w, h) ? { quad, found: true } : { quad: full, found: false };
   }
 
+  /** 직선 맞춤 b = m·a + c (튀는 점을 버려 가며 되풀이). pts: [a, b]. 반환 { m, c, frac(남은 점 비율), rms } */
+  function fitLine(pts, tol) {
+    // 처음 직선: 점들을 셋으로 나눠 양 끝 묶음의 중앙값을 잇는다
+    const med = (a) => a.slice().sort((x, y) => x - y)[a.length >> 1];
+    const n3 = Math.max(1, Math.floor(pts.length / 3)), A = pts.slice(0, n3), B = pts.slice(-n3);
+    let a0 = med(A.map((p) => p[0])), b0 = med(A.map((p) => p[1])), a1 = med(B.map((p) => p[0])), b1 = med(B.map((p) => p[1]));
+    let m = (b1 - b0) / Math.max(1e-6, a1 - a0), c = b0 - m * a0, keep = pts, rms = 1e9;
+    for (let it = 0; it < 8; it++) {
+      const t = Math.max(tol, tol * (4 - it));
+      keep = pts.filter((p) => Math.abs(p[1] - m * p[0] - c) <= t);
+      if (keep.length < 8) return null;
+      let sa = 0, sb = 0, saa = 0, sab = 0;
+      for (const [a, b] of keep) { sa += a; sb += b; saa += a * a; sab += a * b; }
+      const n = keep.length, den = n * saa - sa * sa;
+      if (Math.abs(den) < 1e-9) return null;
+      m = (n * sab - sa * sb) / den; c = (sb - m * sa) / n;
+      rms = Math.sqrt(keep.reduce((q, [a, b]) => q + (b - m * a - c) ** 2, 0) / n);
+    }
+    return { m, c, frac: keep.length / pts.length, rms };
+  }
+
+  /**
+   * 인쇄된 테두리(답안지·서식의 바깥 네모) 찾기. 어두운 선 덩어리 중 화면의 절반 넘게 둘러싸는 것의
+   * 바깥쪽 네 변에 직선을 맞춘다. 반환: null 또는 네 모서리(원본 좌표).
+   */
+  function detectFrame(rgba, w, h) {
+    const { g, sw, sh, s } = downGray(rgba, w, h, 1000);
+    const m = darkMask(g, sw, sh);
+    const lab = new Int32Array(sw * sh).fill(-1), stack = [];
+    let best = null;
+    for (let s0 = 0, id = 0; s0 < m.length; s0++) {
+      if (!m[s0] || lab[s0] >= 0) continue;
+      let x0 = sw, x1 = 0, y0 = sh, y1 = 0; lab[s0] = id; stack.push(s0);
+      while (stack.length) {
+        const p = stack.pop(), x = p % sw, y = (p / sw) | 0;
+        if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y;
+        for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
+          const nx = x + dx, ny = y + dy;
+          if (nx < 0 || ny < 0 || nx >= sw || ny >= sh) continue;
+          const q = ny * sw + nx; if (m[q] && lab[q] < 0) { lab[q] = id; stack.push(q); }
+        }
+      }
+      const a = (x1 - x0) * (y1 - y0);
+      if (x1 - x0 > 0.5 * sw && y1 - y0 > 0.5 * sh && (!best || a > best.a)) best = { id, a, x0, x1, y0, y1 };
+      id++;
+    }
+    if (!best) return null;
+    const { id, x0, x1, y0, y1 } = best, L = [], R = [], T = [], B = [];
+    const cy = Math.round((y1 - y0) * 0.06), cx = Math.round((x1 - x0) * 0.06), dw = (x1 - x0) * 0.15, dh = (y1 - y0) * 0.15;
+    // 변마다: 가운데 88% 구간에서 가장 바깥 점. 둘레에서 15% 안에 점이 없으면 그 자리는 빈 것으로 센다
+    for (let y = y0 + cy; y <= y1 - cy; y++) {
+      let a = x0; while (a <= x1 && lab[y * sw + a] !== id) a++;
+      let b = x1; while (b >= x0 && lab[y * sw + b] !== id) b--;
+      if (a - x0 < dw) L.push([y, a]); if (x1 - b < dw) R.push([y, b]);
+    }
+    for (let x = x0 + cx; x <= x1 - cx; x++) {
+      let a = y0; while (a <= y1 && lab[a * sw + x] !== id) a++;
+      let b = y1; while (b >= y0 && lab[b * sw + x] !== id) b--;
+      if (a - y0 < dh) T.push([x, a]); if (y1 - b < dh) B.push([x, b]);
+    }
+    const nh = y1 - y0 - 2 * cy, nw = x1 - x0 - 2 * cx, tol = Math.max(sw, sh) * 0.006;
+    const fits = [[L, nh], [R, nh], [T, nw], [B, nw]].map(([p, n]) => {
+      if (p.length < 0.7 * n) return null;
+      const f = fitLine(p, tol);
+      return f && f.frac * p.length >= 0.6 * n ? f : null;
+    });
+    if (fits.some((f) => !f)) return null;
+    const [l, r, t, b] = fits;
+    // 세로 변 x = m·y + c, 가로 변 y = m·x + c 의 교점
+    const meet = (v, e) => { const y = (e.m * v.c + e.c) / (1 - e.m * v.m); return { x: (v.m * y + v.c + 0.5) / s, y: (y + 0.5) / s }; };
+    const q = [meet(l, t), meet(r, t), meet(r, b), meet(l, b)];
+    return plausible(q, w, h, 1.01) ? q : null;
+  }
+
+  /** 테두리 사각형을 같은 원근으로 바깥쪽으로 넓힌다: 변마다 사진 안에 남는 데까지, 많아야 max 비율 */
+  function growQuad(q, w, h, max) {
+    const H = homography(1, 1, q);
+    const at = (u, v) => { const d = H.g * u + H.h * v + 1; return { x: (H.a * u + H.b * v + H.c) / d, y: (H.d * u + H.e * v + H.f) / d }; };
+    const inside = (p) => p.x >= 0 && p.y >= 0 && p.x <= w && p.y <= h;
+    let e = [0, 0, 0, 0]; // 왼, 위, 오른, 아래
+    const quad = (z) => [at(-z[0], -z[1]), at(1 + z[2], -z[1]), at(1 + z[2], 1 + z[3]), at(-z[0], 1 + z[3])];
+    for (let step = 0; step < 200; step++) for (let k = 0; k < 4; k++) {
+      const z = e.slice(); z[k] += max / 200;
+      if (quad(z).every(inside)) e = z;
+    }
+    return quad(e);
+  }
+
+  /** 사각형 q 의 네 변이 정말 종이 끝인지: 변 바로 안쪽이 바깥쪽보다 뚜렷이 밝은 자리의 비율로 본다(사진 끝에 닿은 자리는 세지 않음) */
+  function realEdges(g, sw, sh, q) {
+    const cx = (q[0].x + q[1].x + q[2].x + q[3].x) / 4, cy = (q[0].y + q[1].y + q[2].y + q[3].y) / 4, d = Math.max(sw, sh) * 0.012;
+    const px = (x, y) => (x < 0 || y < 0 || x >= sw || y >= sh ? null : g[(y | 0) * sw + (x | 0)]);
+    let good = 0;
+    for (let e = 0; e < 4; e++) {
+      const a = q[e], b = q[(e + 1) % 4], len = Math.hypot(b.x - a.x, b.y - a.y);
+      let nx = -(b.y - a.y) / len, ny = (b.x - a.x) / len;
+      if ((cx - a.x) * nx + (cy - a.y) * ny < 0) { nx = -nx; ny = -ny; }
+      let ok = 0, n = 0;
+      for (let k = 1; k < 40; k++) {
+        const x = a.x + (b.x - a.x) * k / 40, y = a.y + (b.y - a.y) * k / 40;
+        const i = px(x + nx * d, y + ny * d), o = px(x - nx * d, y - ny * d);
+        if (i === null || o === null) continue;
+        n++; if (i - o > 18) ok++;
+      }
+      if (n < 8 || ok / n > 0.6) good++;
+    }
+    return good === 4;
+  }
+
+  /**
+   * 모서리 찾기(종이 끝 + 인쇄 테두리). 종이 끝이 뚜렷하면 그대로 쓰고, 종이가 사진을 가득 채워 끝이 안 보이면
+   * 인쇄된 테두리를 기준으로 원근을 잡는다(테두리 바깥 여백은 사진에 있는 만큼 남긴다).
+   * 반환: { quad, found, by: 'paper' | 'frame' | null }
+   */
+  function findPage(rgba, w, h) {
+    const det = detectQuad(rgba, w, h);
+    if (det.found) {
+      const { g, sw, sh, s } = downGray(rgba, w, h, 600);
+      if (realEdges(g, sw, sh, det.quad.map((p) => ({ x: p.x * s, y: p.y * s })))) return { ...det, by: 'paper' };
+    }
+    const f = detectFrame(rgba, w, h);
+    if (f) return { quad: growQuad(f, w, h, 0.6), found: true, by: 'frame' };
+    return det.found ? { ...det, by: 'paper' } : { ...det, by: null };
+  }
+
   /** 종이 모양으로 그럴듯한지 검사: 볼록, 각 20~97% 넓이, 내각 60~120°, 마주 보는 변 길이 비 0.6 이상 */
-  function plausible(q, w, h) {
+  function plausible(q, w, h, maxArea = 0.97) {
     const area = polyArea(q);
-    if (area < 0.2 * w * h || area > 0.97 * w * h) return false;
+    if (area < 0.2 * w * h || area > maxArea * w * h) return false;
     const d = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
     const L = [d(q[0], q[1]), d(q[1], q[2]), d(q[2], q[3]), d(q[3], q[0])];
     if (Math.min(L[0], L[2]) / Math.max(L[0], L[2]) < 0.6 || Math.min(L[1], L[3]) / Math.max(L[1], L[3]) < 0.6) return false;
@@ -219,6 +344,27 @@
     };
     let bg = maxf(maxf(small, true), false);
     bg = box(box(bg, true), false);
+    // 위 지도는 칸마다 가장 밝은 점(잡티·종이 결)이라 실제 종이보다 밝다 → 나누면 종이가 회색으로 남는다.
+    // 칸마다 '지도 대비 실제 종이 밝기'를 다시 재서(글씨·선을 뺀 화소의 평균) 지도를 고친다.
+    if (mode !== 'bw') {
+      const ratio = new Float32Array(bw * bh).fill(-1);
+      for (let y = 0; y < bh; y++) for (let x = 0; x < bw; x++) {
+        const b = bg[y * bw + x]; let q = 0, n = 0;
+        for (let yy = y * f; yy < Math.min(h, y * f + f); yy += 2) for (let xx = x * f; xx < Math.min(w, x * f + f); xx += 2) {
+          const v = lum(rgba, (yy * w + xx) * 4); if (v > b * 0.72) { q += v; n++; }
+        }
+        if (n >= 3) ratio[y * bw + x] = q / n / Math.max(b, 1);
+      }
+      const R2 = r * 2, W1 = bw + 1, I = new Float64Array(W1 * (bh + 1)), N = new Float64Array(W1 * (bh + 1));
+      for (let y = 0; y < bh; y++) { let a = 0, n = 0; for (let x = 0; x < bw; x++) { const v = ratio[y * bw + x]; if (v > 0) { a += v; n++; } I[(y + 1) * W1 + x + 1] = I[y * W1 + x + 1] + a; N[(y + 1) * W1 + x + 1] = N[y * W1 + x + 1] + n; } }
+      const o = new Float32Array(bw * bh);
+      for (let y = 0; y < bh; y++) for (let x = 0; x < bw; x++) {
+        const x0 = Math.max(0, x - R2), x1 = Math.min(bw, x + R2 + 1), y0 = Math.max(0, y - R2), y1 = Math.min(bh, y + R2 + 1);
+        const box2 = (J) => J[y1 * W1 + x1] - J[y0 * W1 + x1] - J[y1 * W1 + x0] + J[y0 * W1 + x0], n = box2(N);
+        o[y * bw + x] = bg[y * bw + x] * (n ? box2(I) / n : 1) * 0.97; // 0.97: 종이 결의 잔무늬까지 흰색으로
+      }
+      bg = o;
+    }
     const out = new Uint8ClampedArray(w * h * 4);
     const gray = mode !== 'color';
     for (let y = 0; y < h; y++) {
@@ -269,12 +415,16 @@
    * 방법: 위아래 1px 로 넓힌 뒤 한 행에서 L 이상 이어진 구간만 남기고, 덩어리로 묶어
    * 가로 길이가 폭의 minFrac 이상인 것만 선으로 본다. 글씨가 선에 붙은 열(세로 폭이 두꺼운 열)은 뺀다.
    */
-  function longLines(m, w, h, minFrac) {
+  function longLines(m, w, h, minFrac, gap = 0) {
     const L = Math.max(20, Math.round(w * 0.08));
     const dil = new Uint8Array(w * h);
     for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
       const i = y * w + x;
       dil[i] = m[i] | (y > 0 ? m[i - w] : 0) | (y < h - 1 ? m[i + w] : 0);
+    }
+    if (gap) for (let y = 0; y < h; y++) { // 점선: gap px 이하의 틈을 메워 이어진 선으로 본다
+      let last = -1e9;
+      for (let x = 0; x < w; x++) if (dil[y * w + x]) { if (x - last > 1 && x - last <= gap + 1) dil.fill(1, y * w + last + 1, y * w + x); last = x; }
     }
     const H = new Uint8Array(w * h);
     for (let y = 0; y < h; y++) {
@@ -361,10 +511,11 @@
    */
   function measureCurl(g, w, h, deg = 3) {
     const m = darkMask(g, w, h);
-    const hl = longLines(m, w, h, 0.25);
+    const gap = Math.max(3, Math.round(Math.max(w, h) * 0.004)); // 인쇄 점선의 틈
+    const hl = longLines(m, w, h, 0.25, gap);
     const mt = new Uint8Array(w * h);
     for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) mt[x * h + y] = m[y * w + x];
-    const vl = longLines(mt, h, w, 0.25).map((l) => l.map((p) => ({ x: p.y, y: p.x })));
+    const vl = longLines(mt, h, w, 0.25, gap).map((l) => l.map((p) => ({ x: p.y, y: p.x })));
     const fit = (lines, along) => { // along='x': 가로선(y 가 x 에 따라 휨) / 'y': 세로선
       if (lines.length < 2) return null;
       const rows = [], res = [];
@@ -620,5 +771,5 @@
     return filled;
   }
 
-  return { detectQuad, outSize, warp, flatten, polyArea, measureCurl, dispGrid, findCameraMark, eraseMark };
+  return { detectQuad, detectFrame, findPage, outSize, warp, flatten, polyArea, measureCurl, dispGrid, findCameraMark, eraseMark };
 });

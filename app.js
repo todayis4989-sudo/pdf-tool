@@ -341,7 +341,7 @@ function renderPhotos() {
   const ol = $('#photoList'); ol.innerHTML = '';
   photoItems.forEach((it, i) => {
     const li = document.createElement('li');
-    const src = { auto: '자동으로 찾음', full: '사진 전체', manual: '직접 맞춤' }[it.quadSrc];
+    const src = { auto: '자동으로 찾음', frame: '인쇄 테두리 기준', full: '사진 전체', manual: '직접 맞춤' }[it.quadSrc];
     li.innerHTML = `<div class="thumbrow"><span class="tc"></span><div><div class="name">${i + 1}. ${esc(it.name)}</div>
       <div class="meta">${it.w}×${it.h}px · ${fmtSize(it.bytes.length)} · 모서리: ${src}</div></div></div>
       <div class="ctrl"><button class="btn grow">모서리 맞추기</button>
@@ -372,11 +372,12 @@ $('#photoFiles').addEventListener('change', async (ev) => {
         prev: canvasFromBitmap(bmp, 1400), thumb: canvasFromBitmap(bmp, 128) };
       bmp.close();
       const pd = it.prev.getContext('2d').getImageData(0, 0, it.prev.width, it.prev.height);
-      const det = window.Scan.detectQuad(pd.data, it.prev.width, it.prev.height);
+      const det = window.Scan.findPage(pd.data, it.prev.width, it.prev.height);
       const k2 = it.w / it.prev.width;
       it.auto = det.found ? scaleQuad(det.quad, k2) : null;
+      it.autoSrc = det.by === 'frame' ? 'frame' : 'auto';
       it.quad = it.auto || fullQuad(it.w, it.h);
-      it.quadSrc = det.found ? 'auto' : 'full';
+      it.quadSrc = det.found ? it.autoSrc : 'full';
       photoItems.push(it);
       await nextFrame();
     }
@@ -440,7 +441,7 @@ function editQuad(it) {
       }
       ed.hidden = true; cv.onpointerdown = cv.onpointermove = cv.onpointerup = cv.onpointercancel = null; resolve();
     };
-    $('#quadAuto').onclick = () => { if (!it.auto) return alert('종이 경계를 자동으로 찾지 못했습니다. 점을 직접 끌어 맞춰 주세요.'); q = it.auto.map((p) => ({ ...p })); src = 'auto'; draw(); };
+    $('#quadAuto').onclick = () => { if (!it.auto) return alert('종이 경계를 자동으로 찾지 못했습니다. 점을 직접 끌어 맞춰 주세요.'); q = it.auto.map((p) => ({ ...p })); src = it.autoSrc; draw(); };
     $('#quadFull').onclick = () => { q = fullQuad(it.w, it.h); src = 'full'; draw(); };
     $('#quadCancel').onclick = () => close(false);
     $('#quadOk').onclick = () => close(true);

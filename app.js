@@ -354,7 +354,7 @@ function renderPhotos() {
     rm.onclick = () => { photoItems.splice(i, 1); renderPhotos(); };
     ol.appendChild(li);
   });
-  if (photoItems.length && !$('#photoName').value) $('#photoName').placeholder = photoItems[0].name.replace(/\.[^.]+$/, '') + '.pdf';
+  if (photoItems.length && !$('#photoName').value) $('#photoName').placeholder = photoNameHint();
 }
 
 $('#photoFiles').addEventListener('change', async (ev) => {
@@ -575,8 +575,21 @@ const canvasToJpeg = (c) => new Promise((ok, no) => c.toBlob(async (b) => {
   if (b) ok(new Uint8Array(await b.arrayBuffer())); else no(new Error('사진을 저장 형식으로 바꾸지 못했습니다(메모리 부족일 수 있음).'));
 }, 'image/jpeg', 0.95));
 const photoOut = () => document.querySelector('input[name=pout]:checked').value; // pdf | jpg | png
+function photoNameHint() {
+  const k = photoOut(), base = photoItems.length ? photoItems[0].name.replace(/\.[^.]+$/, '') : '사진';
+  return k === 'pdf' ? base + '.pdf' : `${base}_보정.${k}`;
+}
+const pnoneHtml = $('#pnoneText').innerHTML;
+let autoMode = false; // 사진으로 저장을 골라 앱이 '컬러'로 바꿔 둔 상태(PDF 로 돌아가면 되돌린다)
+document.querySelectorAll('input[name=pmode]').forEach((e) => e.addEventListener('change', () => { autoMode = false; }));
 function syncPhotoOut() {
   const img = photoOut() !== 'pdf';
+  // 사진으로 저장하면서 '원본 그대로'면 고칠 것이 없다 → 색을 살리는 '문서 스캔 — 컬러'를 골라 둔다
+  const cur = document.querySelector('input[name=pmode]:checked').value;
+  const pick = (v) => { document.querySelector(`input[name=pmode][value=${v}]`).checked = true; };
+  if (img && cur === 'none') { pick('color'); autoMode = true; } else if (!img && autoMode) { pick('none'); autoMode = false; }
+  $('#pnoneText').innerHTML = img ? '워터마크만 지우기 <span class="hint">(펴기·밝기 보정은 하지 않음)</span>' : pnoneHtml;
+  if (photoItems.length) $('#photoName').placeholder = photoNameHint();
   document.querySelectorAll('#photo .pdfonly').forEach((e) => { e.hidden = img; });
   $('#photoRun').textContent = img ? '사진 보정하기' : 'PDF 만들기';
 }
@@ -649,7 +662,7 @@ async function photosToPhotos(mode, unmark) {
     const extra = notes.length ? `<p class="hint">※ ${notes.map(esc).join('<br>※ ')}</p>` : '';
     const how = { none: '워터마크 지우기', bw: '흑백 선명', gray: '회색조', color: '컬러' }[mode];
     showResult(files, files.length ? `사진 보정 완료: ${files.length}장 (${how}). 원본 사진은 그대로 있습니다.`
-      : '고칠 것을 찾지 못해 새 사진을 만들지 않았습니다. 종이를 펴고 하얗게 하려면 보정에서 문서 스캔을 골라 주세요.', extra);
+      : '고칠 것을 찾지 못해 새 사진을 만들지 않았습니다. [보정]에서 "문서 스캔"을 고르면 종이를 펴고 하얗게 만듭니다.', extra);
   });
 }
 

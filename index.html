@@ -20,7 +20,7 @@
 <nav class="tabs" role="tablist">
   <button role="tab" data-tab="merge" class="on">합치기</button>
   <button role="tab" data-tab="split">쪼개기</button>
-  <button role="tab" data-tab="photo">사진→PDF</button>
+  <button role="tab" data-tab="photo">사진</button>
   <button role="tab" data-tab="ocr">글자 인식</button>
   <button role="tab" data-tab="video">영상</button>
 </nav>
@@ -58,22 +58,28 @@
   <!-- 사진 → PDF -->
   <section id="photo" class="panel">
     <label class="btn primary block">사진 추가<input type="file" id="photoFiles" accept="image/*" multiple hidden></label>
-    <p class="hint">사진 한 장이 한 쪽이 됩니다. 위에서부터 순서대로 묶입니다. 핸드폰을 세로로 들고 찍은 사진도 자동으로 바로 세웁니다.</p>
+    <p class="hint">PDF로 묶거나, 보정만 해서 사진으로 저장합니다. PDF는 사진 한 장이 한 쪽이 되고 위에서부터 순서대로 묶입니다. 핸드폰을 세로로 들고 찍은 사진도 자동으로 바로 세웁니다.</p>
     <ol id="photoList" class="list"></ol>
+    <fieldset>
+      <legend>무엇으로 만들까요</legend>
+      <label class="opt"><input type="radio" name="pout" value="pdf" checked> PDF 한 파일로 묶기</label>
+      <label class="opt"><input type="radio" name="pout" value="jpg"> 사진으로 저장 — JPG <span class="hint">(보정만. 용량이 작아 보내기 좋음)</span></label>
+      <label class="opt"><input type="radio" name="pout" value="png"> 사진으로 저장 — PNG <span class="hint">(보정만. 압축 손실 없음, 용량 큼)</span></label>
+    </fieldset>
     <fieldset>
       <legend>보정</legend>
       <label class="opt"><input type="radio" name="pmode" value="none" checked> 원본 그대로 <span class="hint">(화질 손실 0 — 사진 데이터를 그대로 넣음)</span></label>
       <label class="opt"><input type="radio" name="pmode" value="bw"> 문서 스캔 — 흑백 선명 <span class="hint">(그림자 제거·글씨 또렷. 서류·손글씨에 권장)</span></label>
       <label class="opt"><input type="radio" name="pmode" value="gray"> 문서 스캔 — 회색조 <span class="hint">(그림자 제거, 연필·흐린 글씨 보존)</span></label>
       <label class="opt"><input type="radio" name="pmode" value="color"> 문서 스캔 — 컬러 <span class="hint">(그림자 제거, 색 도장·형광펜 보존)</span></label>
-      <p class="hint">문서 스캔은 종이 네 모서리를 찾아 반듯하게 펴고 배경을 하얗게 만듭니다. 사진마다 <b>[모서리 맞추기]</b>로 확인·수정하세요. 보정 결과는 원본 해상도로 계산하고 추가 압축 손실이 없는 PNG로 넣습니다(보정 자체는 이미지를 새로 만드는 작업입니다).</p>
+      <p class="hint">문서 스캔은 종이 네 모서리를 찾아 반듯하게 펴고 배경을 하얗게 만듭니다. 사진마다 <b>[모서리 맞추기]</b>로 확인·수정하세요. 보정 결과는 원본 해상도로 계산하고, PDF에는 추가 압축 손실이 없는 PNG로 넣습니다(보정 자체는 이미지를 새로 만드는 작업입니다).</p>
       <label class="opt"><input type="checkbox" id="photoCurl" checked> 휜 종이 펴기 — 표 선·밑줄처럼 긴 직선을 찾아 곧게 펴지도록 전체를 바로잡음 (문서 스캔일 때. 선이 없는 문서는 그대로)</label>
       <label class="opt"><input type="checkbox" id="photoMark" checked> 카메라 워터마크 지우기 — 사진 아래쪽에 찍힌 흰 글씨(갤럭시 'Galaxy S25 Ultra · 날짜 시간' 등)를 찾아 둘레 종이 색으로 채움 (원본 그대로일 때는 원본 사진 데이터는 두고 그 자리만 덮음)</label>
-      <label class="field">용지 크기
+      <label class="field pdfonly">용지 크기
         <select id="photoPage"><option value="auto" selected>자동 — A4 비율에 가까우면 A4에 꽉 맞춤, 아니면 사진 비율 그대로</option><option value="a4fill">A4에 꽉 맞춤 (문서)</option><option value="a4">A4 용지에 넣기 (남는 곳 흰 여백)</option><option value="fit">사진 비율 그대로</option></select></label>
     </fieldset>
     <label class="field">저장할 파일 이름<input id="photoName" placeholder="사진.pdf"></label>
-    <label class="opt"><input type="checkbox" id="photoOcr"> 만든 뒤 바로 글자 인식 (검색·복사되는 PDF로)</label>
+    <label class="opt pdfonly"><input type="checkbox" id="photoOcr"> 만든 뒤 바로 글자 인식 (검색·복사되는 PDF로)</label>
     <button id="photoRun" class="btn primary block">PDF 만들기</button>
   </section>
 

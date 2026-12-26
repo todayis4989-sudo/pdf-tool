@@ -138,16 +138,19 @@ function showResult(files, msg, extraHtml = '') {
     const z = document.createElement('button'); z.className = 'btn primary'; z.textContent = `모두 저장 (${files.length}개)`;
     z.onclick = async () => {
       z.disabled = true;
+      const saved = [];
       for (const [i, f] of files.entries()) {
         z.textContent = `저장 중 ${i + 1} / ${files.length}`;
         if (!(await download(f.name, f.bytes, f.type))) break;
+        saved.push(f);
         if (!APP) await new Promise((r) => setTimeout(r, 400)); // 브라우저가 연속 내려받기를 하나씩 받도록
       }
+      if (files.onSaved) await files.onSaved(saved);
       z.disabled = false; z.textContent = `모두 저장 (${files.length}개)`;
     };
     acts.appendChild(z);
   }
-  if (navigator.canShare || APP) {
+  if (files.length && (navigator.canShare || APP)) {
     const s = document.createElement('button'); s.className = 'btn'; s.textContent = files.length > 1 ? '모두 공유' : '공유';
     s.onclick = () => share(files); acts.appendChild(s);
   }
@@ -155,7 +158,12 @@ function showResult(files, msg, extraHtml = '') {
     const li = document.createElement('li');
     li.innerHTML = `<span class="fn">${esc(f.name)}</span><span class="sz">${fmtSize(fsize(f))}${f.note ? ' · ' + esc(f.note) : ''}</span>`;
     const b = document.createElement('button'); b.className = 'btn small'; b.textContent = '저장';
-    b.onclick = async () => { b.disabled = true; if (await download(f.name, f.bytes, f.type)) b.textContent = '저장됨 ✓'; b.disabled = false; };
+    b.onclick = async () => { b.disabled = true; const ok = await download(f.name, f.bytes, f.type); if (ok) b.textContent = '저장됨 ✓'; b.disabled = false; if (ok && files.onSaved) await files.onSaved([f]); };
+    if (/^image\//.test(f.type || '')) { // 보정한 사진은 바로 눈으로 확인하게
+      const im = document.createElement('img'); im.className = 'rprev'; im.alt = f.name;
+      const u = URL.createObjectURL(new Blob([f.bytes], { type: f.type })); im.onload = im.onerror = () => URL.revokeObjectURL(u); im.src = u;
+      li.classList.add('hasprev'); li.prepend(im);
+    }
     li.appendChild(b); list.appendChild(li);
   });
   box.hidden = false;
@@ -517,8 +525,8 @@ async function markPatch(it, notes) {
   return [{ bytes, x: mk.x0, y: mk.y0, w: bw, h: bh, W, H }];
 }
 
-/** 문서 보정 1장: 원본 해상도로 펴기 → 조명 평탄화 → PNG */
-async function scanOne(it, mode, notes, straighten, unmark) {
+/** 문서 보정 1장: 원본 해상도로 펴기 → 조명 평탄화 → PNG(enc 를 주면 그 형식) */
+async function scanOne(it, mode, notes, straighten, unmark, enc = canvasToPng) {
   let bmp = await decodeImage(it.bytes, it.type);
   let k = 1;
   if (bmp.width * bmp.height > MAX_SCAN_PIXELS) {
@@ -557,9 +565,92 @@ async function scanOne(it, mode, notes, straighten, unmark) {
   const flat = window.Scan.flatten(warped, sz.w, sz.h, mode);
   const oc = document.createElement('canvas'); oc.width = sz.w; oc.height = sz.h;
   oc.getContext('2d').putImageData(new ImageData(flat, sz.w, sz.h), 0, 0);
-  const png = await canvasToPng(oc);
+  const out = await enc(oc);
   oc.width = oc.height = 0;
-  return png;
+  return out;
+}
+
+/* ---------- 사진 → 사진(보정만) ---------- */
+const canvasToJpeg = (c) => new Promise((ok, no) => c.toBlob(async (b) => {
+  if (b) ok(new Uint8Array(await b.arrayBuffer())); else no(new Error('사진을 저장 형식으로 바꾸지 못했습니다(메모리 부족일 수 있음).'));
+}, 'image/jpeg', 0.95));
+const photoOut = () => document.querySelector('input[name=pout]:checked').value; // pdf | jpg | png
+function syncPhotoOut() {
+  const img = photoOut() !== 'pdf';
+  document.querySelectorAll('#photo .pdfonly').forEach((e) => { e.hidden = img; });
+  $('#photoRun').textContent = img ? '사진 보정하기' : 'PDF 만들기';
+}
+document.querySelectorAll('input[name=pout]').forEach((e) => e.addEventListener('change', syncPhotoOut));
+syncPhotoOut();
+
+/** '원본 그대로' + 사진으로 저장: 워터마크만 지운다. 찾지 못했으면 null(고칠 것이 없음) */
+async function unmarkOne(it, notes, enc) {
+  const bmp = await decodeImage(it.bytes, it.type);
+  if (bmp.width * bmp.height > 110e6) { bmp.close(); notes.push(`${it.name}: 사진이 너무 커서 워터마크를 지우지 못했습니다`); return null; }
+  const c = document.createElement('canvas'); c.width = bmp.width; c.height = bmp.height;
+  const cx = c.getContext('2d', { willReadFrequently: true }); cx.drawImage(bmp, 0, 0); bmp.close();
+  const im = cx.getImageData(0, 0, c.width, c.height);
+  await nextFrame();
+  let out = null;
+  if (eraseCameraMark(im.data, c.width, c.height, it.name, notes)) { cx.putImageData(im, 0, 0); out = await enc(c); }
+  c.width = c.height = 0;
+  return out;
+}
+
+/** 예/아니오 묻는 창. 반환: true(예) */
+function ask(title, body, yes, no) {
+  return new Promise((done) => {
+    const d = document.createElement('div'); d.className = 'busy ask'; d.setAttribute('role', 'dialog'); d.setAttribute('aria-modal', 'true');
+    d.innerHTML = `<div class="box"><p><b>${esc(title)}</b></p><p class="askbody">${esc(body)}</p><div class="row"><button class="btn" data-v="0">${esc(no)}</button><button class="btn danger" data-v="1">${esc(yes)}</button></div></div>`;
+    d.querySelectorAll('button').forEach((b) => { b.onclick = () => { d.remove(); done(b.dataset.v === '1'); }; });
+    document.body.appendChild(d); d.querySelector('button').focus();
+  });
+}
+/**
+ * 보정한 사진을 저장한 뒤 기존 사진을 지울지 묻는다(앱에서만 — 웹 페이지는 갤러리 사진을 지울 수 없다).
+ * 저장에 성공한 사진의 원본만, 사진마다 한 번만 묻는다. 지우기는 안드로이드의 확인 창을 거쳐 휴지통으로 보낸다.
+ */
+async function askTrash(saved) {
+  const its = [...new Set(saved.map((f) => f.src))].filter((it) => it && !it.trashAsked);
+  if (!APP || !its.length) return;
+  its.forEach((it) => { it.trashAsked = true; });
+  const n = its.length;
+  if (!await ask('기존 사진을 삭제할까요?', `보정한 사진은 저장했습니다. 보정하기 전 사진 ${n}장을 휴지통으로 보냅니다. 이어서 안드로이드가 사진을 보여 주며 한 번 더 확인합니다.`, '삭제', '그대로 두기')) return;
+  try {
+    const j = await appCall('trash', JSON.stringify(its.map((it) => ({ name: it.name, size: it.bytes.length }))));
+    if (j.done >= n) toast(`기존 사진 ${n}장을 휴지통으로 보냈습니다.`);
+    else if (j.done) alert(`기존 사진 ${n}장 가운데 ${j.done}장만 휴지통으로 보냈습니다. 나머지는 갤러리에서 직접 지워 주세요.`);
+    else if (j.why === 'no') toast('기존 사진을 그대로 두었습니다.');
+    else alert(j.why === 'old' ? '안드로이드 11보다 낮은 기기에서는 앱이 사진을 지울 수 없습니다. 갤러리에서 직접 지워 주세요.'
+      : '이 사진은 어디에 있는 것인지 확인할 수 없어 지우지 않았습니다(클라우드 사진 등). 갤러리에서 직접 지워 주세요.');
+  } catch (e) { alert('기존 사진을 지우지 못했습니다: ' + e.message); }
+}
+
+async function photosToPhotos(mode, unmark) {
+  const kind = photoOut(), enc = kind === 'png' ? canvasToPng : canvasToJpeg, type = kind === 'png' ? 'image/png' : 'image/jpeg';
+  if (mode === 'none' && !unmark) return alert('고칠 내용이 없습니다. 보정 방법(문서 스캔 등)을 고르거나 [카메라 워터마크 지우기]를 켜 주세요.');
+  const typed = $('#photoName').value.trim().replace(/\.(pdf|jpe?g|png)$/i, '');
+  await run('사진 보정 중…', async () => {
+    const files = [], notes = [], used = new Set();
+    for (let k = 0; k < photoItems.length; k++) {
+      const it = photoItems[k];
+      progress(k, photoItems.length, `${k + 1} / ${photoItems.length} 사진 보정 중`);
+      await nextFrame();
+      const bytes = mode === 'none' ? await unmarkOne(it, notes, enc) : await scanOne(it, mode, notes, $('#photoCurl').checked, unmark, enc);
+      if (!bytes) continue;
+      const base = typed ? typed + (photoItems.length > 1 ? '_' + String(k + 1).padStart(2, '0') : '') : it.name.replace(/\.[^.]+$/, '') + '_보정';
+      let name = `${base}.${kind}`;
+      for (let n = 2; used.has(name); n++) name = `${base}_${n}.${kind}`;
+      used.add(name);
+      files.push({ name, bytes, type, src: it });
+    }
+    files.noZip = true; files.onSaved = askTrash;
+    if (!APP && files.length) notes.push('웹에서는 기존 사진을 지울 수 없습니다. 지우시려면 갤러리에서 지워 주세요(앱에서는 저장한 뒤 물어봅니다)');
+    const extra = notes.length ? `<p class="hint">※ ${notes.map(esc).join('<br>※ ')}</p>` : '';
+    const how = { none: '워터마크 지우기', bw: '흑백 선명', gray: '회색조', color: '컬러' }[mode];
+    showResult(files, files.length ? `사진 보정 완료: ${files.length}장 (${how}). 원본 사진은 그대로 있습니다.`
+      : '고칠 것을 찾지 못해 새 사진을 만들지 않았습니다. 종이를 펴고 하얗게 하려면 보정에서 문서 스캔을 골라 주세요.', extra);
+  });
 }
 
 async function startOcrWith(name, bytes) {
@@ -573,6 +664,7 @@ async function startOcrWith(name, bytes) {
 $('#photoRun').addEventListener('click', async () => {
   if (!photoItems.length) return alert('먼저 사진을 추가하세요.');
   const mode = document.querySelector('input[name=pmode]:checked').value;
+  if (photoOut() !== 'pdf') return photosToPhotos(mode, $('#photoMark').checked);
   const pageSel = $('#photoPage').value;
   let name = ($('#photoName').value.trim() || $('#photoName').placeholder || '사진.pdf');
   if (!/\.pdf$/i.test(name)) name += '.pdf';

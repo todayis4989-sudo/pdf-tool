@@ -32,13 +32,15 @@ import java.util.UUID;
  */
 public class MainActivity extends Activity {
     static final int PORT = 18765; // 고정: 출처가 같아야 저장해 둔 인식 결과(IndexedDB)를 다시 찾는다
-    private static final int REQ_FILE = 1;
+    private static final int REQ_FILE = 1, REQ_TRASH = 3;
 
     private WebView web;
     private LocalServer server;
     private final String token = UUID.randomUUID().toString();
     private ValueCallback<Uri[]> fileCb;
     private String origin;
+    private final java.util.LinkedHashSet<Uri> picked = new java.util.LinkedHashSet<>(); // 고른 파일들(기존 사진 삭제에 씀)
+    private volatile java.util.concurrent.ArrayBlockingQueue<Boolean> trashWait; // 휴지통 확인 창의 답을 기다리는 곳
 
     @Override
     protected void onCreate(Bundle b) {
@@ -98,6 +100,11 @@ public class MainActivity extends Activity {
 
     @Override
     protected void onActivityResult(int req, int res, Intent data) {
+        if (req == REQ_TRASH) {
+            java.util.concurrent.ArrayBlockingQueue<Boolean> w = trashWait;
+            if (w != null) w.offer(res == RESULT_OK);
+            return;
+        }
         if (req != REQ_FILE || fileCb == null) { super.onActivityResult(req, res, data); return; }
         Uri[] out = null;
         if (res == RESULT_OK && data != null) {
@@ -107,8 +114,70 @@ public class MainActivity extends Activity {
                 for (int i = 0; i < out.length; i++) out[i] = c.getItemAt(i).getUri();
             } else if (data.getData() != null) out = new Uri[]{data.getData()};
         }
+        if (out != null) synchronized (picked) { picked.addAll(java.util.Arrays.asList(out)); }
         fileCb.onReceiveValue(out);
         fileCb = null;
+    }
+
+    /**
+     * 고른 파일의 주소를 휴지통 요청에 쓸 수 있는 미디어 저장소 주소로 바꾼다. 바꿀 수 없으면 null(지우지 않음).
+     * 사진 선택기 주소(…/com.android.providers.media.photopicker/media/번호)의 번호는 기기 안 사진의 미디어 번호다
+     * — 공식 문서에 적힌 규칙은 아니므로, 확인 창에 뜨는 사진을 사용자가 보고 정하고 완전 삭제가 아닌 휴지통을 쓴다.
+     */
+    private Uri mediaUri(Uri u) {
+        try {
+            String a = String.valueOf(u.getAuthority());
+            java.util.List<String> seg = u.getPathSegments();
+            String last = u.getLastPathSegment();
+            Uri images = MediaStore.Images.Media.EXTERNAL_CONTENT_URI;
+            if (a.equals(MediaStore.AUTHORITY)) {
+                if (last == null || !last.matches("\\d+")) return null;
+                if (seg.get(0).startsWith("picker"))
+                    return seg.contains("com.android.providers.media.photopicker") ? android.content.ContentUris.withAppendedId(images, Long.parseLong(last)) : null;
+                return seg.contains("images") ? u.buildUpon().clearQuery().build() : null;
+            }
+            if (a.equals("com.android.providers.media.documents") && last != null && last.matches("image:\\d+"))
+                return android.content.ContentUris.withAppendedId(images, Long.parseLong(last.substring(6)));
+            if (android.provider.DocumentsContract.isDocumentUri(this, u)) return MediaStore.getMediaUri(this, u);
+        } catch (Exception ignored) { }
+        return null;
+    }
+
+    /** 이름과 크기가 모두 같은 고른 파일을 찾는다. 둘 이상이면 어느 것인지 알 수 없으므로 null */
+    private Uri findPicked(String name, long size) {
+        java.util.List<Uri> all;
+        synchronized (picked) { all = new java.util.ArrayList<>(picked); }
+        Uri hit = null;
+        for (Uri u : all) {
+            try (android.database.Cursor c = getContentResolver().query(u, new String[]{android.provider.OpenableColumns.DISPLAY_NAME, android.provider.OpenableColumns.SIZE}, null, null, null)) {
+                if (c == null || !c.moveToFirst() || !name.equals(c.getString(0)) || c.getLong(1) != size) continue;
+                if (hit != null) return null;
+                hit = u;
+            } catch (Exception ignored) { }
+        }
+        return hit;
+    }
+
+    /** 기존 사진을 휴지통으로: 안드로이드의 확인 창을 띄우고 답을 기다린다. list = [{name, size}] */
+    private synchronized String trash(String list) throws Exception {
+        if (Build.VERSION.SDK_INT < 30) return "{\"ok\":true,\"done\":0,\"why\":\"old\"}";
+        org.json.JSONArray l = new org.json.JSONArray(list);
+        java.util.LinkedHashSet<Uri> us = new java.util.LinkedHashSet<>();
+        for (int i = 0; i < l.length(); i++) {
+            Uri p = findPicked(l.getJSONObject(i).getString("name"), l.getJSONObject(i).getLong("size"));
+            Uri m = p == null ? null : mediaUri(p);
+            if (m != null) us.add(m);
+        }
+        if (us.isEmpty()) return "{\"ok\":true,\"done\":0,\"why\":\"unknown\"}";
+        android.app.PendingIntent pi = MediaStore.createTrashRequest(getContentResolver(), us, true);
+        java.util.concurrent.ArrayBlockingQueue<Boolean> w = new java.util.concurrent.ArrayBlockingQueue<>(1);
+        trashWait = w;
+        runOnUiThread(() -> {
+            try { startIntentSenderForResult(pi.getIntentSender(), REQ_TRASH, null, 0, 0, 0); } catch (Exception e) { w.offer(false); }
+        });
+        Boolean yes = w.poll(5, java.util.concurrent.TimeUnit.MINUTES);
+        trashWait = null;
+        return "{\"ok\":true,\"done\":" + (Boolean.TRUE.equals(yes) ? us.size() : 0) + ",\"why\":\"" + (Boolean.TRUE.equals(yes) ? "" : "no") + "\"}";
     }
 
     @Override
@@ -137,13 +206,15 @@ public class MainActivity extends Activity {
                 String name = safeName(q.get("name"));
                 ContentValues cv = new ContentValues();
                 cv.put(MediaStore.MediaColumns.DISPLAY_NAME, name);
-                cv.put(MediaStore.MediaColumns.MIME_TYPE, q.containsKey("type") ? q.get("type") : "application/pdf");
-                cv.put(MediaStore.MediaColumns.RELATIVE_PATH, "Download/PDF도구");
-                Uri u = getContentResolver().insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, cv);
-                if (u == null) throw new Exception("다운로드 폴더에 파일을 만들지 못했습니다");
+                String type = q.containsKey("type") ? q.get("type") : "application/pdf";
+                boolean pic = type.startsWith("image/"); // 사진은 갤러리에 보이도록 사진 폴더에
+                cv.put(MediaStore.MediaColumns.MIME_TYPE, type);
+                cv.put(MediaStore.MediaColumns.RELATIVE_PATH, pic ? "Pictures/PDF도구" : "Download/PDF도구");
+                Uri u = getContentResolver().insert(pic ? MediaStore.Images.Media.EXTERNAL_CONTENT_URI : MediaStore.Downloads.EXTERNAL_CONTENT_URI, cv);
+                if (u == null) throw new Exception("저장 폴더에 파일을 만들지 못했습니다");
                 try (OutputStream o = getContentResolver().openOutputStream(u)) { ((LocalServer.Bounded) body).copyTo(o); }
                 catch (Exception e) { getContentResolver().delete(u, null, null); throw e; } // 덜 쓴 파일은 남기지 않음
-                return "{\"ok\":true,\"path\":" + LocalServer.quote("다운로드/PDF도구/" + name) + "}";
+                return "{\"ok\":true,\"path\":" + LocalServer.quote((pic ? "갤러리/PDF도구/" : "다운로드/PDF도구/") + name) + "}";
             }
             case "share": {
                 String name = safeName(q.get("name"));
@@ -159,6 +230,12 @@ public class MainActivity extends Activity {
                 i.setClipData(ClipData.newRawUri(name, u));
                 runOnUiThread(() -> startActivity(Intent.createChooser(i, "공유")));
                 return "{\"ok\":true}";
+            }
+            case "trash": {
+                if (len <= 0 || len > 1000000) throw new Exception("잘못된 요청");
+                java.io.ByteArrayOutputStream o = new java.io.ByteArrayOutputStream();
+                ((LocalServer.Bounded) body).copyTo(o);
+                return trash(o.toString("UTF-8"));
             }
             case "bg": {
                 if ("1".equals(q.get("on"))) WorkService.update(this, q.get("title"), q.get("text"));

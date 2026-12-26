@@ -49,6 +49,8 @@ public class ShareProvider extends ContentProvider {
         if (n.endsWith(".pdf")) return "application/pdf";
         if (n.endsWith(".zip")) return "application/zip";
         if (n.endsWith(".txt")) return "text/plain";
+        if (n.endsWith(".jpg")) return "image/jpeg";
+        if (n.endsWith(".png")) return "image/png";
         if (n.endsWith(".mp4") || n.endsWith(".m4v")) return "video/mp4";
         if (n.endsWith(".mov")) return "video/quicktime";
         if (n.endsWith(".3gp")) return "video/3gpp";

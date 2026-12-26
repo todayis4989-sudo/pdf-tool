@@ -114,3 +114,10 @@ footer { text-align: center; color: var(--muted); font-size: .8rem; padding: 20p
 .btn.danger { background: #c0392b; color: #fff; border-color: #c0392b; }
 .sub3 { margin-left: 26px; }
 .sub3[hidden] { display: none; }
+.boxink { color: #fff; background: #1b1b1b; padding: 10px 14px 0; }
+.boxink .hint { color: #bbb; }
+.files li.hasprev .fn { flex: 1 1 60%; }
+.files li.hasprev .btn { flex: 1 1 auto; }
+#boxEd .quadbar b { white-space: nowrap; }
+#boxEd .quadbtns { flex-wrap: nowrap; }
+#boxEd .quadbtns .btn { padding-left: 10px; padding-right: 10px; flex: 1; }

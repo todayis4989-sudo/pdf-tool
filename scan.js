@@ -243,10 +243,58 @@
     return Math.abs(a) / 2;
   }
 
-  /** 네 모서리로 펼친 결과의 크기(px): 마주 보는 변 길이 중 긴 쪽 */
-  function outSize(q) {
+  /**
+   * 네 모서리로 펼친 결과의 크기(px): 마주 보는 변 길이 중 긴 쪽.
+   * cam {w, h, f35}(사진 크기, 35mm 환산 초점거리 — 모르면 0)를 주면, 비스듬히 찍혀 짧아진 쪽을 늘려 실제 종이의 비율로 맞춘다.
+   * 원리: 사진 중심을 광축으로 보면 직사각형의 네 모서리로 두 변의 실제 길이 비가 정해진다(초점거리 f 를 알 때:
+   * 세로·가로 소실 방향 벡터 r1 = K⁻¹h1, r2 = K⁻¹h2 의 길이 비).
+   */
+  function outSize(q, cam) {
     const d = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
-    return { w: Math.round(Math.max(d(q[0], q[1]), d(q[3], q[2]))), h: Math.round(Math.max(d(q[0], q[3]), d(q[1], q[2]))) };
+    let w = Math.max(d(q[0], q[1]), d(q[3], q[2])), h = Math.max(d(q[0], q[3]), d(q[1], q[2]));
+    const asp = cam && trueAspect(q, cam);
+    if (asp) { const now = h / w; if (asp > now) h = w * asp; else w = h / asp; } // 줄이지 않고 짧은 쪽만 늘린다
+    return { w: Math.round(w), h: Math.round(h) };
+  }
+
+  /** 직사각형 q 의 실제 세로/가로 비. 믿을 수 없으면 null */
+  function trueAspect(q, { w, h, f35 }) {
+    const H = homography(1, 1, q), cx = w / 2, cy = h / 2, diag = Math.hypot(w, h);
+    // 단위정사각형 → 사진. 열벡터 h1(가로 방향), h2(세로 방향)를 사진 중심 기준으로
+    const a = [H.a - cx * H.g, H.d - cy * H.g, H.g], b = [H.b - cx * H.h, H.e - cy * H.h, H.h];
+    let f = f35 > 0 ? (f35 / 43.27) * diag : 0; // 35mm 필름 대각선 43.27mm
+    if (!f) {
+      // 두 변이 직각이라는 조건 a·K⁻ᵀK⁻¹·b = 0 에서 초점거리를 구한다. 두 방향 모두 기울었을 때만 믿을 만하다
+      const zz = a[2] * b[2], f2 = -(a[0] * b[0] + a[1] * b[1]) / zz;
+      const strong = Math.min(Math.abs(a[2]), Math.abs(b[2])) > 0.08;
+      f = strong && f2 > (0.45 * diag) ** 2 && f2 < (1.8 * diag) ** 2 ? Math.sqrt(f2) : (24 / 43.27) * diag; // 아니면 휴대전화 기본 화각
+    }
+    const len = (v) => Math.sqrt((v[0] * v[0] + v[1] * v[1]) / (f * f) + v[2] * v[2]);
+    const r = len(b) / len(a);
+    const e = (p, n) => Math.hypot(p.x - n.x, p.y - n.y), now = Math.max(e(q[0], q[3]), e(q[1], q[2])) / Math.max(e(q[0], q[1]), e(q[3], q[2]));
+    return r > 0 && r / now < 1.8 && now / r < 1.8 ? r : null; // 지나친 보정은 하지 않는다
+  }
+
+  /** JPEG EXIF 의 35mm 환산 초점거리(0xA405). 없으면 0 */
+  function exifF35(u) {
+    try {
+      if (u[0] !== 0xff || u[1] !== 0xd8) return 0;
+      const v = new DataView(u.buffer, u.byteOffset, u.byteLength);
+      for (let p = 2; p + 4 < Math.min(u.length, 400000);) {
+        if (u[p] !== 0xff) return 0;
+        const m = u[p + 1], n = v.getUint16(p + 2);
+        if (m === 0xda) return 0;
+        if (m === 0xe1 && v.getUint32(p + 4) === 0x45786966) {
+          const t = p + 10, le = v.getUint16(t) === 0x4949;
+          const dir = (o, tag) => { for (let i = 0, c = v.getUint16(t + o, le); i < c; i++) { const e = t + o + 2 + i * 12; if (v.getUint16(e, le) === tag) return v.getUint16(e + 2, le) === 3 ? v.getUint16(e + 8, le) : v.getUint32(e + 8, le); } return 0; };
+          const sub = dir(v.getUint32(t + 4, le), 0x8769);
+          const f = sub ? dir(sub, 0xa405) : 0;
+          return f >= 10 && f <= 300 ? f : 0;
+        }
+        p += 2 + n;
+      }
+    } catch { /* 깨진 EXIF 는 없는 것으로 */ }
+    return 0;
   }
 
   /** 직사각형(0..W,0..H) → 사각형 q 로 보내는 호모그래피(8개 계수) */
@@ -639,6 +687,141 @@
    *        core(같은 크기, 1=글자와 진한 그림자 테두리 — 어두워도 지움), n(덩어리 수), glyphH }
    */
   function findCameraMark(rgba, w, h) {
+    return markByShape(rgba, w, h) || markByLight(rgba, w, h); // 모양이 자리를 더 정확히 잡는다
+  }
+
+  // 갤럭시 워터마크 첫 낱말 'Galaxy' 의 글자 꼴(78×28, 0~9 = 글자가 덮는 정도). 사진 짧은 변이 1659화소일 때 157×56화소
+  const GALAXY = ('000000145530000000000000000000000454000000000000000000000000000000000000000000'
+      + '000028999998510000000000000000001897000000000000000000000000000000000000000000'
+      + '000599999999982000000000000000001897000000000000000000000000000000000000000000'
+      + '005999744458998200000000000000001897000000000000000000000000000000000000000000'
+      + '039994000001699700000000000000001897000000000000000000000000000000000000000000'
+      + '079950000000175000000014542000001897000000255300000010000000001001000000000110'
+      + '299800000000000000001699999710001897000038999994000188930001798218881000004993'
+      + '499500000000000000028999899981001897000599988989400039970005995007994000008981'
+      + '599400000122222210028951027995001897000597301389910005995029970003996000039950'
+      + '599400001899999980001400002997001897000021000059920001899369920001899100069920'
+      + '599400001999999980000001001897001897000000101039940000299999400000499500189700'
+      + '599500000444448980001589999997001897000037899999950000059997000000199810499400'
+      + '399800000000029970017999889997001897000499899999950000059997000000069920798000'
+      + '089930000000079940069830001897001897002996101039950000289999400000039951995000'
+      + '049981000000499810199700002997001897005992000069950000798489920000007987992000'
+      + '007998410027999300199800007997001897005993000399950005995049970000004999960000'
+      + '002899988899995000079974589997001897002988547999950029970006994000001898930000'
+      + '000169999999830000029999984797001897000699999639950179930002998100000599910000'
+      + '000002558753000000001476410353000453000036863015520145300000355300000499500000'
+      + '000000000000000000000000000000000000000000000000000000000000000000000799200000'
+      + '000000000000000000000000000000000000000000000000000000000000000000002897000000'
+      + '000000000000000000000000000000000000000000000000000000000000000002547993000000'
+      + '000000000000000000000000000000000000000000000000000000000000000004999960000000'
+      + '000000000000000000000000000000000000000000000000000000000000000003989610000000'
+      + '000000000000000000000000000000000000000000000000000000000000000000110000000000'
+      + '000000000000000000000000000000000000000000000000000000000000000000000000000000'
+      + '000000000000000000000000000000000000000000000000000000000000000000000000000000'
+      + '000000000000000000000000000000000000000000000000000000000000000000000000000000').split('').map(Number);
+  const GW = 78, GH = 28;
+
+  /**
+   * 밝은 종이에 찍힌 워터마크: 종이와 글씨의 밝기 차이가 작아 markByLight 로는 못 찾는다(실제 사진에서 확인). 기준을 낮추면
+   * 문서 글씨 사이의 종이를 워터마크로 잘못 보므로(시험에서 확인), 밝기 대신 'Galaxy' 글자 꼴과의 상관(정규화 상호상관)으로 찾는다.
+   */
+  function markByShape(rgba, w, h) {
+    const base = Math.min(w, h), yTop = Math.floor(h * 0.6);
+    // 짧은 변 S 화소로 줄인 아래쪽 띠의 밝기 → 둘레 평균과의 차(먹 글씨가 상관을 좌우하지 않게 자른다)
+    const band = (S) => {
+      const k = Math.min(1, S / base), bw = Math.round(w * k), y0 = Math.floor(yTop * k), bh = Math.round(h * k) - y0;
+      const v = new Float32Array(bw * bh), n = new Uint16Array(bw * bh);
+      for (let y = yTop; y < h; y++) {
+        const ty = Math.min(bh - 1, Math.max(0, Math.floor(y * k) - y0));
+        for (let x = 0; x < w; x++) { const t = ty * bw + Math.min(bw - 1, Math.floor(x * k)); v[t] += lum(rgba, (y * w + x) * 4); n[t]++; }
+      }
+      for (let t = 0; t < v.length; t++) if (n[t]) v[t] /= n[t];
+      const W1 = bw + 1, I = new Float64Array(W1 * (bh + 1)), R = Math.max(3, Math.round(S * 0.02));
+      for (let y = 0; y < bh; y++) { let a = 0; for (let x = 0; x < bw; x++) { a += v[y * bw + x]; I[(y + 1) * W1 + x + 1] = I[y * W1 + x + 1] + a; } }
+      const d = new Float32Array(bw * bh);
+      for (let y = 0; y < bh; y++) for (let x = 0; x < bw; x++) {
+        const x0 = Math.max(0, x - R), x1 = Math.min(bw, x + R + 1), a = Math.max(0, y - R), b = Math.min(bh, y + R + 1);
+        const m = (I[b * W1 + x1] - I[a * W1 + x1] - I[b * W1 + x0] + I[a * W1 + x0]) / ((x1 - x0) * (b - a));
+        d[y * bw + x] = Math.max(-15, Math.min(40, v[y * bw + x] - m));
+      }
+      return { d, bw, bh, k, y0 };
+    };
+    const tpl = (tw) => {
+      const th = Math.max(6, Math.round((tw * GH) / GW)), t = new Float32Array(tw * th), c = new Float32Array(tw * th);
+      const sx = tw / GW, sy = th / GH, q = 3; // 칸을 3×3 으로 나눠 면적 평균
+      for (let y = 0; y < GH * q; y++) for (let x = 0; x < GW * q; x++) {
+        const o = Math.min(th - 1, Math.floor(((y + 0.5) / q) * sy)) * tw + Math.min(tw - 1, Math.floor(((x + 0.5) / q) * sx));
+        t[o] += GALAXY[Math.floor(y / q) * GW + Math.floor(x / q)]; c[o]++;
+      }
+      let m = 0; for (let i = 0; i < t.length; i++) { t[i] = c[i] ? t[i] / c[i] : 0; m += t[i]; }
+      m /= t.length; let e = 0; for (let i = 0; i < t.length; i++) { t[i] -= m; e += t[i] * t[i]; }
+      return { t, tw, th, e };
+    };
+    const ncc = (B, T, x, y, st) => {
+      let s = 0, ss = 0, st2 = 0, tt = 0, tm = 0, n = 0;
+      for (let j = 0; j < T.th; j += st) for (let i = (j / st) % 2 && st > 1 ? 1 : 0; i < T.tw; i += st) {
+        const a = B.d[(y + j) * B.bw + x + i], b = T.t[j * T.tw + i];
+        s += a; ss += a * a; st2 += a * b; tt += b * b; tm += b; n++;
+      }
+      const va = ss - (s * s) / n, vb = tt - (tm * tm) / n;
+      return va < n * 0.5 ? 0 : (st2 - (s * tm) / n) / Math.sqrt(va * vb);
+    };
+    const unit = 157 / 1659, B = band(480);
+    let top = [];
+    for (const f of [0.75, 0.87, 1, 1.15, 1.32, 1.5]) {
+      const T = tpl(Math.round(unit * 480 * f));
+      for (let y = 0; y + T.th <= B.bh; y++) for (let x = 0; x + T.tw <= B.bw; x++) {
+        if (ncc(B, T, x, y, 3) < 0.35) continue;
+        const r = ncc(B, T, x, y, 1);
+        if (r > 0.45) top.push({ r, f, x: x / B.bw, y });
+      }
+    }
+    if (!top.length) return null;
+    top = top.sort((p, q) => q.r - p.r).slice(0, 12);
+    // 두 배 해상도에서 자리와 크기를 다시 맞춘다
+    const F = band(960), g = F.k / B.k;
+    let best = null;
+    for (const c of top) for (const z of [0.92, 0.96, 1, 1.04, 1.08]) {
+      const T = tpl(Math.round(unit * 480 * c.f * g * z)), cx = Math.round(c.x * F.bw), cy = Math.round((c.y + B.y0) * g - F.y0);
+      for (let y = Math.max(0, cy - 3); y <= Math.min(F.bh - T.th, cy + 3); y++) for (let x = Math.max(0, cx - 3); x <= Math.min(F.bw - T.tw, cx + 3); x++) {
+        const r = ncc(F, T, x, y, 1);
+        if (!best || r > best.r) best = { r, x, y, tw: T.tw, th: T.th };
+      }
+    }
+    if (!best || best.r < 0.6) return null;
+    // 글씨가 차지하는 범위: 맞은 자리의 글자 밝기 절반을 기준으로 오른쪽(기종 이름)과 아랫줄(날짜·시간)까지 넓힌다
+    const { d, bw, bh, k, y0 } = F, { x: gx, y: gy, tw, th } = best;
+    let gs = 0, gn = 0;
+    const T = tpl(tw);
+    for (let j = 0; j < th; j++) for (let i = 0; i < tw; i++) if (T.t[j * tw + i] > 0) { const v = d[(gy + j) * bw + gx + i]; if (v > 0) { gs += v; gn++; } }
+    const thr = Math.max(1.5, (gs / Math.max(1, gn)) * 0.5);
+    const extent = (ya, yb) => { // 줄 ya~yb 에서 왼쪽 끝부터 끊기지 않고 이어지는 밝은 열
+      let last = gx - 1, n = 0;
+      for (let x = Math.max(0, gx - 2); x < bw && x - last <= 0.55 * th; x++) {
+        let c = 0; for (let y = ya; y < yb; y++) if (d[y * bw + x] > thr) c++;
+        if (c >= 2) { last = x; n++; }
+      }
+      return { x1: last + 1, n };
+    };
+    const rows = [{ ya: gy, yb: Math.min(bh, gy + th), x1: Math.max(gx + tw, extent(gy, Math.min(bh, gy + th)).x1) }];
+    const y2 = Math.round(gy + 1.15 * th), y2b = Math.min(bh, Math.round(gy + 2.3 * th));
+    if (y2 < y2b - 3) { const e = extent(y2, y2b); if (e.n >= 0.6 * tw) rows.push({ ya: y2, yb: y2b, x1: e.x1 }); }
+    const cap = Math.round((0.62 * th) / k), pad = Math.max(3, Math.round(0.45 * cap)), cr = Math.max(3, Math.round(0.2 * cap));
+    const X0 = Math.max(0, Math.floor(gx / k) - pad), X1 = Math.min(w, Math.ceil(Math.max(...rows.map((q) => q.x1)) / k) + pad);
+    const Y0 = Math.max(0, Math.floor((gy + y0) / k) - pad), Y1 = Math.min(h, Math.ceil((rows[rows.length - 1].yb + y0) / k) + pad);
+    const mw = X1 - X0, mh = Y1 - Y0, mask = new Uint8Array(mw * mh), core = new Uint8Array(mw * mh);
+    for (const q of rows) {
+      for (let y = q.ya; y < q.yb; y++) for (let x = Math.max(0, gx - 2); x < q.x1; x++) if (d[y * bw + x] > thr) {
+        for (const [m, e] of [[mask, pad], [core, cr]]) {
+          const a0 = Math.max(X0, Math.floor(x / k) - e), a1 = Math.min(X1, Math.ceil((x + 1) / k) + e), b0 = Math.max(Y0, Math.floor((y + y0) / k) - e), b1 = Math.min(Y1, Math.ceil((y + 1 + y0) / k) + e);
+          for (let yy = b0; yy < b1; yy++) m.fill(1, (yy - Y0) * mw + a0 - X0, (yy - Y0) * mw + a1 - X0);
+        }
+      }
+    }
+    return { x0: X0, y0: Y0, x1: X1, y1: Y1, mask, core, n: rows.length, glyphH: cap, r: best.r };
+  }
+
+  function markByLight(rgba, w, h) {
     const k = Math.min(1, 1200 / Math.max(w, h));
     const sw = Math.max(1, Math.round(w * k)), sh = Math.max(1, Math.round(h * k));
     const yStart = Math.floor(h * 0.6), ys0 = Math.min(sh - 1, Math.floor(yStart * k)), bh = sh - ys0;
@@ -754,6 +937,80 @@
     return { x0: X0, y0: Y0, x1: X1, y1: Y1, mask: m, core, n: b.n, glyphH: Math.round(Hf) };
   }
 
+  /** 상자(ex0,ey0,ew×eh) 안에서 ok(t) 인 화소만 써서 나머지 자리를 부드럽게 이은 색. 반환: [R,G,B] 배열 */
+  function smoothFill(rgba, w, ex0, ey0, ew, eh, ok, dflt) {
+    // 채울 색: 종이 화소만으로 반씩 줄인 그림을 쌓고(pull), 빈자리를 거친 그림에서 부드럽게 이어 내려온다(push).
+    // 둘레 네모 평균으로 채우면 지운 자리가 넓을 때 계단 자국이 남았다(시험 사진)
+    let lv = { w: ew, h: eh, c: [0, 1, 2].map(() => new Float32Array(ew * eh)), a: new Float32Array(ew * eh) };
+    for (let y = 0; y < eh; y++) for (let x = 0; x < ew; x++) {
+      const t = y * ew + x; if (!ok(t)) continue;
+      const i = ((ey0 + y) * w + ex0 + x) * 4; lv.a[t] = 1; for (let c = 0; c < 3; c++) lv.c[c][t] = rgba[i + c];
+    }
+    const pyr = [lv];
+    while (lv.w > 1 || lv.h > 1) {
+      const nw = (lv.w + 1) >> 1, nh = (lv.h + 1) >> 1, n = { w: nw, h: nh, c: [0, 1, 2].map(() => new Float32Array(nw * nh)), a: new Float32Array(nw * nh) };
+      for (let y = 0; y < lv.h; y++) for (let x = 0; x < lv.w; x++) { const t = y * lv.w + x, o = (y >> 1) * nw + (x >> 1), a = lv.a[t]; if (a) { n.a[o] += a; for (let c = 0; c < 3; c++) n.c[c][o] += lv.c[c][t] * a; } }
+      for (let o = 0; o < n.a.length; o++) if (n.a[o]) { for (let c = 0; c < 3; c++) n.c[c][o] /= n.a[o]; n.a[o] = Math.min(1, n.a[o]); }
+      pyr.push(n); lv = n;
+    }
+    if (!lv.a[0]) for (let c = 0; c < 3; c++) lv.c[c][0] = dflt[c];
+    for (let l = pyr.length - 2; l >= 0; l--) {
+      const f = pyr[l], g = pyr[l + 1];
+      for (let y = 0; y < f.h; y++) for (let x = 0; x < f.w; x++) {
+        const t = y * f.w + x, a = f.a[t]; if (a >= 1) continue;
+        const u = Math.max(0, Math.min(g.w - 1, (x - 0.5) / 2)), v = Math.max(0, Math.min(g.h - 1, (y - 0.5) / 2));
+        const x0 = Math.floor(u), y0 = Math.floor(v), x1 = Math.min(g.w - 1, x0 + 1), y1 = Math.min(g.h - 1, y0 + 1), fx = u - x0, fy = v - y0;
+        for (let c = 0; c < 3; c++) {
+          const q = g.c[c], z = (q[y0 * g.w + x0] * (1 - fx) + q[y0 * g.w + x1] * fx) * (1 - fy) + (q[y1 * g.w + x0] * (1 - fx) + q[y1 * g.w + x1] * fx) * fy;
+          f.c[c][t] = f.c[c][t] * a + z * (1 - a);
+        }
+      }
+    }
+    // 글자·진한 그림자 테두리(core)는 모두 지운다. 그 바깥(옅은 그림자 자리)의 뚜렷한 먹(종이보다 35 넘게 어두움 —
+    // 표 선·글씨)은 문서 내용이라 그대로 둔다
+    return pyr[0].c;
+  }
+
+  /**
+   * 사용자가 네모로 지정한 자리 지우기. box {x0,y0,x1,y1}(화소). keepInk 면 검은 글씨(종이 밝기의 45%보다 어둡고 색이 옅은
+   * 화소와 그 가장자리 2화소)는 남기고 나머지를 둘레 종이 색으로 채운다. 반환: 채운 화소 수
+   */
+  function eraseBox(rgba, w, h, box, keepInk) {
+    const x0 = Math.max(0, Math.floor(box.x0)), y0 = Math.max(0, Math.floor(box.y0)), x1 = Math.min(w, Math.ceil(box.x1)), y1 = Math.min(h, Math.ceil(box.y1));
+    if (x1 - x0 < 2 || y1 - y0 < 2) return 0;
+    const M = Math.max(12, Math.min(80, Math.round(Math.min(x1 - x0, y1 - y0) * 0.5)));
+    const ex0 = Math.max(0, x0 - M), ey0 = Math.max(0, y0 - M), ex1 = Math.min(w, x1 + M), ey1 = Math.min(h, y1 + M), ew = ex1 - ex0, eh = ey1 - ey0;
+    const L = new Float32Array(ew * eh), at = (t) => { const x = t % ew; return ((ey0 + (t - x) / ew) * w + ex0 + x) * 4; };
+    for (let t = 0; t < L.length; t++) L[t] = lum(rgba, at(t));
+    const inside = (t) => { const x = t % ew, y = (t - x) / ew; return x >= x0 - ex0 && x < x1 - ex0 && y >= y0 - ey0 && y < y1 - ey0; };
+    // 둘레 종이 밝기: 네모 밖에서만 잰다. 밖이 없으면(쪽 전체 지정) 네모 안의 밝은 쪽을 종이로 본다
+    const hist = (f) => { const c = new Uint32Array(256); let n = 0; for (let t = 0; t < L.length; t++) if (f(t)) { c[L[t] | 0]++; n++; } return (p) => { let a = 0; for (let v = 0; v < 256; v++) { a += c[v]; if (a > n * p) return v; } return 255; }; };
+    const out = ew * eh - (x1 - x0) * (y1 - y0), useOut = out > 200;
+    const P = hist(useOut ? (t) => !inside(t) : () => true)(useOut ? 0.75 : 0.9);
+    const keep = new Uint8Array(ew * eh), bad = new Uint8Array(ew * eh);
+    const grow = (out, t, r) => { const x = t % ew, y = (t - x) / ew; for (let dy = -r; dy <= r; dy++) for (let dx = -r; dx <= r; dx++) { const xx = x + dx, yy = y + dy; if (xx >= 0 && yy >= 0 && xx < ew && yy < eh) out[yy * ew + xx] = 1; } };
+    // 채울 색: 네모 밖의 종이 화소. 그늘진 사진은 자리마다 종이 밝기가 다르므로 칸(24화소)마다 그 칸의 밝은 쪽을 종이로 보고
+    // 그보다 12 넘게 어두운 화소(먹)와 둘레 2화소를 뺀다(쪽 전체의 밝기 하나로 고르면 그늘 자리에 밝은 네모 자국이 남았다)
+    const use = (t) => !useOut || !inside(t), B = 24;
+    for (let by = 0; by < eh; by += B) for (let bx = 0; bx < ew; bx += B) {
+      const v = [], ts = [];
+      for (let y = by; y < Math.min(eh, by + B); y++) for (let x = bx; x < Math.min(ew, bx + B); x++) { const t = y * ew + x; if (use(t)) { v.push(L[t]); ts.push(t); } }
+      if (!v.length) continue;
+      v.sort((p, q) => p - q);
+      const p = useOut ? v[Math.floor(v.length * 0.75)] : P;
+      for (const t of ts) if (L[t] < p - 12) grow(bad, t, 2);
+    }
+    const pick = (t) => use(t) && !bad[t];
+    const F = smoothFill(rgba, w, ex0, ey0, ew, eh, pick, [P, P, P]);
+    if (keepInk) for (let t = 0; t < L.length; t++) if (inside(t)) {
+      const i = at(t), p = 0.299 * F[0][t] + 0.587 * F[1][t] + 0.114 * F[2][t];
+      if (L[t] < 0.45 * p && Math.max(rgba[i], rgba[i + 1], rgba[i + 2]) - Math.min(rgba[i], rgba[i + 1], rgba[i + 2]) <= 80) grow(keep, t, 2);
+    }
+    let n = 0;
+    for (let t = 0; t < L.length; t++) if (inside(t) && !keep[t]) { const i = at(t); for (let c = 0; c < 3; c++) rgba[i + c] = F[c][t]; n++; }
+    return n;
+  }
+
   /**
    * findCameraMark 가 찾은 화소를 둘레 종이 색으로 채운다. 채울 색은 지우지 않는 둘레 화소 가운데 '종이' 화소만의 국소 평균이다
    * — 글씨·표 선 같은 먹 화소(그 자리 종이 밝기(작은 칸별 75백분위)보다 어두운 화소)를 섞으면 표 선이 번져
@@ -789,43 +1046,14 @@
     const near = new Uint8Array(ew * eh);
     for (let y = 0; y < eh; y++) for (let x = 0; x < ew; x++) if (ink[y * ew + x])
       for (let dy = -2; dy <= 2; dy++) for (let dx = -2; dx <= 2; dx++) { const xx = x + dx, yy = y + dy; if (xx >= 0 && yy >= 0 && xx < ew && yy < eh) near[yy * ew + xx] = 1; }
-    // 종이 화소의 R·G·B 합·개수 적분 영상(한 번만)
-    const W1 = ew + 1, S = [0, 1, 2, 3].map(() => new Float64Array(W1 * (eh + 1)));
-    for (let y = 0; y < eh; y++) {
-      const a = [0, 0, 0, 0];
-      for (let x = 0; x < ew; x++) {
-        const t = y * ew + x;
-        if (!msk[t] && !near[t]) {
-          const i = ((ey0 + y) * w + ex0 + x) * 4; a[0] += rgba[i]; a[1] += rgba[i + 1]; a[2] += rgba[i + 2]; a[3]++;
-        }
-        const o = (y + 1) * W1 + x + 1, u = y * W1 + x + 1;
-        for (let c = 0; c < 4; c++) S[c][o] = S[c][u] + a[c];
-      }
-    }
-    const sum = (c, x0, y0, x1, y1) => S[c][y1 * W1 + x1] - S[c][y0 * W1 + x1] - S[c][y1 * W1 + x0] + S[c][y0 * W1 + x0];
-    // 글자·진한 그림자 테두리(core)는 모두 지운다. 그 바깥(옅은 그림자 자리)의 뚜렷한 먹(종이보다 35 넘게 어두움 —
-    // 표 선·글씨)은 문서 내용이라 그대로 둔다
-    let todo = [];
-    for (let t = 0; t < msk.length; t++) if (msk[t] === 2 || (msk[t] === 1 && lum[t] >= pap(t) - 35)) todo.push(t);
-    const filled = todo.length, fills = [];
-    for (let Rf = Math.max(4, Math.round(G / 2)); todo.length; Rf *= 2) {
-      const rest = [], big = Rf >= Math.max(ew, eh);
-      for (const t of todo) {
-        const x = t % ew, y = (t - x) / ew;
-        const x0 = Math.max(0, x - Rf), x1 = Math.min(ew, x + Rf + 1), y0 = Math.max(0, y - Rf), y1 = Math.min(eh, y + Rf + 1);
-        const n = sum(3, x0, y0, x1, y1);
-        if (n >= 4) fills.push([t, sum(0, x0, y0, x1, y1) / n, sum(1, x0, y0, x1, y1) / n, sum(2, x0, y0, x1, y1) / n]);
-        else if (big) fills.push([t, pAll, pAll, pAll]);
-        else rest.push(t);
-      }
-      todo = rest;
-    }
-    for (const [t, r, g, b] of fills) {
-      const x = t % ew, y = (t - x) / ew, i = ((ey0 + y) * w + ex0 + x) * 4;
-      rgba[i] = r; rgba[i + 1] = g; rgba[i + 2] = b;
+    const fill = smoothFill(rgba, w, ex0, ey0, ew, eh, (t) => !msk[t] && !near[t], [pAll, pAll, pAll]);
+    let filled = 0;
+    for (let t = 0; t < msk.length; t++) if (msk[t] === 2 || (msk[t] === 1 && lum[t] >= pap(t) - 35)) {
+      const x = t % ew, i = ((ey0 + (t - x) / ew) * w + ex0 + x) * 4; filled++;
+      for (let c = 0; c < 3; c++) rgba[i + c] = fill[c][t];
     }
     return filled;
   }
 
-  return { detectQuad, detectFrame, findPage, outSize, warp, flatten, polyArea, measureCurl, dispGrid, findCameraMark, eraseMark };
+  return { eraseBox, exifF35, trueAspect, detectQuad, detectFrame, findPage, outSize, warp, flatten, polyArea, measureCurl, dispGrid, findCameraMark, eraseMark };
 });

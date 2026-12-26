@@ -22,6 +22,7 @@
   <button role="tab" data-tab="split">쪼개기</button>
   <button role="tab" data-tab="photo">사진</button>
   <button role="tab" data-tab="ocr">글자 인식</button>
+  <button role="tab" data-tab="erase">지우기</button>
   <button role="tab" data-tab="video">영상</button>
 </nav>
 
@@ -108,6 +109,20 @@
     <div id="ocrPages" class="pages"></div>
   </section>
 
+  <!-- PDF 지우기 -->
+  <section id="erase" class="panel">
+    <label class="btn primary block">워터마크를 지울 PDF 선택<input type="file" id="eraseFile" accept="application/pdf,.pdf" hidden></label>
+    <p id="eraseInfo" class="info">한 쪽에서 지울 곳을 네모로 지정하면, 여러 쪽의 같은 자리를 한꺼번에 지웁니다.</p>
+    <fieldset>
+      <legend>지울 곳</legend>
+      <label class="field">보면서 지정할 쪽<input id="eraseBase" type="number" min="1" value="1" inputmode="numeric"></label>
+      <button id="erasePick" class="btn block">지울 곳 지정</button>
+      <label class="field">지울 페이지 (비우면 전체)<input id="eraseRanges" placeholder="예: 1-5, 9"></label>
+      <p class="hint">내가 만든 문서이거나 지워도 되는 문서에만 쓰세요. 사진 속 워터마크는 [사진]에서 사진마다 [지울 곳 지정]으로 지울 수 있습니다.</p>
+    </fieldset>
+    <button id="eraseRun" class="btn primary block">지우기</button>
+  </section>
+
   <!-- 영상 쪼개기 -->
   <section id="video" class="panel">
     <label class="btn primary block">쪼갤 영상 선택<input type="file" id="videoFile" accept="video/mp4,video/quicktime,video/3gpp,.mp4,.mov,.m4v,.3gp" hidden></label>
@@ -138,6 +153,16 @@
   <div class="row quadbtns">
     <button class="btn" id="quadAuto">자동 찾기</button><button class="btn" id="quadFull">사진 전체</button>
     <button class="btn" id="quadCancel">취소</button><button class="btn primary" id="quadOk">확인</button>
+  </div>
+</div>
+
+<div id="boxEd" class="quad" hidden>
+  <div class="quadbar"><b>지울 곳 지정</b><span class="hint">손가락으로 끌어 네모를 그리세요(여러 개 가능)</span></div>
+  <div class="quadwrap"><canvas id="boxCv"></canvas></div>
+  <label class="boxink"><input type="checkbox" id="boxInk" checked> 검은 글씨는 남기기 <span class="hint">(워터마크가 검은색이면 끄세요)</span></label>
+  <div class="row quadbtns">
+    <button class="btn" id="boxUndo">되돌리기</button><button class="btn" id="boxClear">비우기</button>
+    <button class="btn" id="boxCancel">닫기</button><button class="btn primary" id="boxOk">확인</button>
   </div>
 </div>
 
@@ -177,6 +202,7 @@
 <script src="preprocess.js"></script>
 <script src="imgpdf.js"></script>
 <script src="scan.js"></script>
+<script src="scanjob.js"></script>
 <script src="mp4cut.js"></script>
 <script type="module" src="app.js"></script>
 </body>

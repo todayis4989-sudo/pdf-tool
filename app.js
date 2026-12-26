@@ -135,7 +135,9 @@ function showResult(files, msg, extraHtml = '') {
     acts.appendChild(z);
   }
   if (files.length > 1 && files.noZip) {
-    const z = document.createElement('button'); z.className = 'btn primary'; z.textContent = `모두 저장 (${files.length}개)`;
+    for (const del of files.canTrash ? [false, true] : [false]) {
+    const z = document.createElement('button'); z.className = del ? 'btn danger' : 'btn primary';
+    const label = del ? '모두 저장 후 원본삭제' : `모두 저장 (${files.length}개)`; z.textContent = label;
     z.onclick = async () => {
       z.disabled = true;
       const saved = [];
@@ -145,10 +147,11 @@ function showResult(files, msg, extraHtml = '') {
         saved.push(f);
         if (!APP) await new Promise((r) => setTimeout(r, 400)); // 브라우저가 연속 내려받기를 하나씩 받도록
       }
-      if (files.onSaved) await files.onSaved(saved);
-      z.disabled = false; z.textContent = `모두 저장 (${files.length}개)`;
+      if (del && saved.length) await trashOriginals(saved);
+      z.disabled = false; z.textContent = label;
     };
     acts.appendChild(z);
+    }
   }
   if (files.length && (navigator.canShare || APP)) {
     const s = document.createElement('button'); s.className = 'btn'; s.textContent = files.length > 1 ? '모두 공유' : '공유';
@@ -158,13 +161,21 @@ function showResult(files, msg, extraHtml = '') {
     const li = document.createElement('li');
     li.innerHTML = `<span class="fn">${esc(f.name)}</span><span class="sz">${fmtSize(fsize(f))}${f.note ? ' · ' + esc(f.note) : ''}</span>`;
     const b = document.createElement('button'); b.className = 'btn small'; b.textContent = '저장';
-    b.onclick = async () => { b.disabled = true; const ok = await download(f.name, f.bytes, f.type); if (ok) b.textContent = '저장됨 ✓'; b.disabled = false; if (ok && files.onSaved) await files.onSaved([f]); };
+    b.onclick = async () => { b.disabled = true; const ok = await download(f.name, f.bytes, f.type); if (ok) b.textContent = '저장됨 ✓'; b.disabled = false; };
     if (/^image\//.test(f.type || '')) { // 보정한 사진은 바로 눈으로 확인하게
-      const im = document.createElement('img'); im.className = 'rprev'; im.alt = f.name;
-      const u = URL.createObjectURL(new Blob([f.bytes], { type: f.type })); im.onload = im.onerror = () => URL.revokeObjectURL(u); im.src = u;
-      li.classList.add('hasprev'); li.prepend(im);
+      // 원본 크기 그림을 그대로 띄우면 한 장에 수십 MB 가 화면 쪽에 남았다(시험: 장마다 약 65MB 씩 쌓임) → 줄인 그림만 둔다
+      const cv = document.createElement('canvas'); cv.className = 'rprev'; cv.setAttribute('role', 'img'); cv.setAttribute('aria-label', f.name);
+      createImageBitmap(new Blob([f.bytes], { type: f.type }), { resizeWidth: 1000, resizeQuality: 'high' })
+        .then((m) => { cv.width = m.width; cv.height = m.height; cv.getContext('2d').drawImage(m, 0, 0); m.close(); }, () => cv.remove());
+      li.classList.add('hasprev'); li.prepend(cv);
     }
-    li.appendChild(b); list.appendChild(li);
+    li.appendChild(b);
+    if (files.canTrash) {
+      const d = document.createElement('button'); d.className = 'btn small danger'; d.textContent = '저장 후 원본삭제';
+      d.onclick = async () => { d.disabled = b.disabled = true; if (await download(f.name, f.bytes, f.type)) { b.textContent = '저장됨 ✓'; await trashOriginals([f]); } d.disabled = b.disabled = false; };
+      li.appendChild(d);
+    }
+    list.appendChild(li);
   });
   box.hidden = false;
   box.scrollIntoView({ behavior: 'smooth', block: 'start' });
@@ -187,6 +198,8 @@ function showNote(msg) {
 }
 async function run(msg, fn, cancellable = false) {
   $('#result').hidden = true;
+  document.querySelectorAll('#resultList canvas').forEach((c) => { c.width = 0; });
+  $('#resultList').innerHTML = $('#resultActions').innerHTML = ''; // 앞 결과 파일(사진 한 장에 수~수십 MB)을 놓아 준다
   busy(true, msg);
   $('#busyCancel').hidden = !cancellable;
   await nextFrame();
@@ -344,14 +357,15 @@ function renderPhotos() {
     const src = { auto: '자동으로 찾음', frame: '인쇄 테두리 기준', full: '사진 전체', manual: '직접 맞춤' }[it.quadSrc];
     li.innerHTML = `<div class="thumbrow"><span class="tc"></span><div><div class="name">${i + 1}. ${esc(it.name)}</div>
       <div class="meta">${it.w}×${it.h}px · ${fmtSize(it.bytes.length)} · 모서리: ${src}</div></div></div>
-      <div class="ctrl"><button class="btn grow">모서리 맞추기</button>
+      <div class="ctrl"><button class="btn grow">모서리 맞추기</button><button class="btn grow">지울 곳 지정${it.boxes && it.boxes.length ? ` (${it.boxes.length})` : ''}</button>
       <button class="btn" title="위로">▲</button><button class="btn" title="아래로">▼</button><button class="btn" title="빼기">✕</button></div>`;
     li.querySelector('.tc').appendChild(it.thumb);
-    const [ed, up, dn, rm] = li.querySelectorAll('button');
+    const [ed, er, up, dn, rm] = li.querySelectorAll('button');
     ed.onclick = () => editQuad(it).then(renderPhotos);
+    er.onclick = async () => { const r = await editBoxes(it.prev, it.boxes, it.keepInk); if (r) { it.boxes = r.boxes; it.keepInk = r.keepInk; renderPhotos(); } };
     up.onclick = () => { if (i > 0) { [photoItems[i - 1], photoItems[i]] = [photoItems[i], photoItems[i - 1]]; renderPhotos(); } };
     dn.onclick = () => { if (i < photoItems.length - 1) { [photoItems[i + 1], photoItems[i]] = [photoItems[i], photoItems[i + 1]]; renderPhotos(); } };
-    rm.onclick = () => { photoItems.splice(i, 1); renderPhotos(); };
+    rm.onclick = () => { photoItems.splice(i, 1); it.prev.width = it.thumb.width = 0; renderPhotos(); }; // 미리보기 메모리도 바로 돌려준다
     ol.appendChild(li);
   });
   if (photoItems.length && !$('#photoName').value) $('#photoName').placeholder = photoNameHint();
@@ -449,6 +463,104 @@ function editQuad(it) {
   });
 }
 
+/** 지울 곳 지정: 그림 위에 손가락으로 네모를 그린다. 반환: { boxes: [{x0,y0,x1,y1}(0~1 비율)], keepInk } 또는 null(취소) */
+function editBoxes(img, boxes0, keep0) {
+  return new Promise((resolve) => {
+    const ed = $('#boxEd'), cv = $('#boxCv'); ed.hidden = false;
+    $('#boxInk').checked = keep0 !== false;
+    const wrap = cv.parentElement, dpr = window.devicePixelRatio || 1;
+    const fit = Math.min((wrap.clientWidth - 16) / img.width, (wrap.clientHeight - 16) / img.height), cw = img.width * fit, ch = img.height * fit;
+    cv.style.width = cw + 'px'; cv.style.height = ch + 'px'; cv.width = Math.round(cw * dpr); cv.height = Math.round(ch * dpr);
+    const ctx = cv.getContext('2d'), boxes = (boxes0 || []).map((b) => ({ ...b })); let cur = null, st = null;
+    const draw = () => {
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0); ctx.drawImage(img, 0, 0, cw, ch);
+      for (const b of cur ? [...boxes, cur] : boxes) { const a = [b.x0 * cw, b.y0 * ch, (b.x1 - b.x0) * cw, (b.y1 - b.y0) * ch]; ctx.fillStyle = 'rgba(220,38,38,.25)'; ctx.fillRect(...a); ctx.lineWidth = 2; ctx.strokeStyle = '#dc2626'; ctx.strokeRect(...a); }
+      $('#boxUndo').disabled = $('#boxClear').disabled = !boxes.length;
+    };
+    const at = (e) => { const r = cv.getBoundingClientRect(), c = (v) => Math.max(0, Math.min(1, v)); return { x: c((e.clientX - r.left) / cw), y: c((e.clientY - r.top) / ch) }; };
+    const span = (e) => { const p = at(e); return { x0: Math.min(st.x, p.x), y0: Math.min(st.y, p.y), x1: Math.max(st.x, p.x), y1: Math.max(st.y, p.y) }; };
+    wrap.onpointerdown = (e) => { st = at(e); wrap.setPointerCapture(e.pointerId); }; // 그림 바깥에서 시작해도 가장자리까지 잡히게
+    wrap.onpointermove = (e) => { if (st) { cur = span(e); draw(); } };
+    wrap.onpointerup = (e) => { if (!st) return; const b = span(e); st = cur = null; if ((b.x1 - b.x0) * cw > 6 && (b.y1 - b.y0) * ch > 6) boxes.push(b); draw(); };
+    wrap.onpointercancel = () => { st = cur = null; draw(); };
+    const close = (v) => { ed.hidden = true; wrap.onpointerdown = wrap.onpointermove = wrap.onpointerup = wrap.onpointercancel = null; resolve(v); };
+    $('#boxUndo').onclick = () => { boxes.pop(); draw(); };
+    $('#boxClear').onclick = () => { boxes.length = 0; draw(); };
+    $('#boxCancel').onclick = () => close(null);
+    $('#boxOk').onclick = () => close({ boxes, keepInk: $('#boxInk').checked });
+    draw();
+  });
+}
+
+/* ---------- PDF 지우기: 한 쪽에서 지정한 자리를 여러 쪽에서 지운다 ---------- */
+let eraseSrc = null; // { name, bytes, pages, boxes, keepInk }
+const openPdf = (bytes) => pdfjsLib.getDocument({ data: bytes.slice(), cMapUrl: abs('lib/pdfjs/cmaps/'), cMapPacked: true,
+  standardFontDataUrl: abs('lib/pdfjs/standard_fonts/'), isEvalSupported: false, isImageDecoderSupported: false }).promise;
+async function pageCanvas(pdf, n, maxSide) {
+  const page = await pdf.getPage(n), v1 = page.getViewport({ scale: 1 }), vp = page.getViewport({ scale: maxSide / Math.max(v1.width, v1.height) });
+  const c = document.createElement('canvas'); c.width = Math.round(vp.width); c.height = Math.round(vp.height);
+  await page.render({ canvasContext: c.getContext('2d'), viewport: vp }).promise;
+  return c;
+}
+function eraseInfo() {
+  const e = eraseSrc, n = e.boxes.length;
+  $('#eraseInfo').textContent = `${e.name} · 전체 ${e.pages}쪽 · ${fmtSize(e.bytes.length)} · ` + (n ? `지울 곳 ${n}군데 지정함` : '아직 지울 곳을 지정하지 않았습니다');
+}
+$('#eraseFile').addEventListener('change', async (ev) => {
+  const f = ev.target.files[0]; ev.target.value = ''; if (!f) return;
+  await run('PDF 읽는 중…', async () => { const bytes = await readFile(f); eraseSrc = { name: f.name, bytes, pages: await C.pageCount(bytes, f.name), boxes: [], keepInk: true }; eraseInfo(); });
+});
+$('#erasePick').addEventListener('click', async () => {
+  if (!eraseSrc) return alert('먼저 PDF를 선택하세요.');
+  const n = Math.max(1, Math.min(eraseSrc.pages, parseInt($('#eraseBase').value, 10) || 1)); $('#eraseBase').value = n;
+  let c = null;
+  await run('쪽 그리는 중…', async () => { const pdf = await openPdf(eraseSrc.bytes); try { c = await pageCanvas(pdf, n, 1600); } finally { pdf.destroy(); } });
+  if (!c) return;
+  const r = await editBoxes(c, eraseSrc.boxes, eraseSrc.keepInk);
+  if (r) { eraseSrc.boxes = r.boxes; eraseSrc.keepInk = r.keepInk; eraseInfo(); }
+});
+$('#eraseRun').addEventListener('click', () => {
+  const e = eraseSrc;
+  if (!e) return alert('먼저 PDF를 선택하세요.');
+  if (!e.boxes.length) return alert('[지울 곳 지정]을 눌러 지울 자리를 네모로 그려 주세요.');
+  let want;
+  try { const t = $('#eraseRanges').value.trim(); want = t ? [...new Set(C.parseRanges(t, e.pages).flat())].sort((a, b) => a - b) : Array.from({ length: e.pages }, (_, i) => i); } catch (x) { return alert(x.message); }
+  run('PDF에서 지우는 중…', async () => {
+    let stop = false; cancelFn = () => { stop = true; };
+    const pdf = await openPdf(e.bytes), doc = await PDFDocument.load(e.bytes, { updateMetadata: false });
+    try {
+      for (const [k, idx] of want.entries()) {
+        if (stop) return;
+        progress(k, want.length, `${k + 1} / ${want.length}쪽`); await nextFrame();
+        const page = await pdf.getPage(idx + 1), v1 = page.getViewport({ scale: 1 }), out = doc.getPage(idx);
+        const s = Math.min(300 / 72, Math.sqrt(MAX_PIXELS / (v1.width * v1.height))), vp = page.getViewport({ scale: s });
+        for (const b of e.boxes) {
+          // 네모와 둘레 여백만 300dpi 로 그려 지우고, 네모 크기의 그림을 그 자리에 덮는다
+          const x0 = Math.floor(b.x0 * vp.width), y0 = Math.floor(b.y0 * vp.height), x1 = Math.ceil(b.x1 * vp.width), y1 = Math.ceil(b.y1 * vp.height), M = 80;
+          const ox = Math.max(0, x0 - M), oy = Math.max(0, y0 - M), W = Math.min(Math.ceil(vp.width), x1 + M) - ox, H = Math.min(Math.ceil(vp.height), y1 + M) - oy;
+          const c = document.createElement('canvas'); c.width = W; c.height = H;
+          const cx = c.getContext('2d', { willReadFrequently: true }); cx.fillStyle = '#fff'; cx.fillRect(0, 0, W, H);
+          await page.render({ canvasContext: cx, viewport: page.getViewport({ scale: s, offsetX: -ox, offsetY: -oy }) }).promise;
+          const px = cx.getImageData(0, 0, W, H).data; c.width = c.height = 0;
+          const q = { x0: x0 - ox, y0: y0 - oy, x1: Math.min(W, x1 - ox), y1: Math.min(H, y1 - oy) };
+          window.Scan.eraseBox(px, W, H, q, e.keepInk);
+          const im = await doc.embedPng(await cropPng(px, W, q));
+          const P = (x, y) => vp.convertToPdfPoint(x + ox, y + oy), bl = P(q.x0, q.y1), br = P(q.x1, q.y1), tl = P(q.x0, q.y0); // 회전된 쪽도 보이는 방향대로
+          out.drawImage(im, { x: bl[0], y: bl[1], width: Math.hypot(br[0] - bl[0], br[1] - bl[1]), height: Math.hypot(tl[0] - bl[0], tl[1] - bl[1]),
+            rotate: window.PDFLib.degrees((Math.atan2(br[1] - bl[1], br[0] - bl[0]) * 180) / Math.PI) });
+        }
+        page.cleanup();
+      }
+    } finally { pdf.destroy(); }
+    progress(want.length, want.length, 'PDF 저장 중');
+    const bytes = await doc.save(), chk = await openPdf(bytes);
+    let pv; try { pv = await pageCanvas(chk, want[0] + 1, 1000); } finally { chk.destroy(); }
+    showResult([{ name: e.name.replace(/\.pdf$/i, '') + '_지움.pdf', bytes }], `지우기 완료: ${want.length}쪽, 쪽마다 ${e.boxes.length}군데`,
+      '<p class="hint">※ 지정한 자리를 종이 색 그림으로 덮은 것입니다. 덮인 자리의 원래 내용은 파일 안에 남아 있어 꺼낼 수도 있으니, 주민번호 같은 비밀을 가리는 용도로는 쓰지 마세요.</p>');
+    pv.className = 'rprev'; $('#resultList li').classList.add('hasprev'); $('#resultList li').prepend(pv);
+  }, true);
+});
+
 /*
  * 글자 인식에 넘길 PNG 를 직접 만든다(fflate, 화소 그대로 무손실 RGB).
  * 캔버스를 그대로 넘기면 Tesseract.js 가 canvas.toBlob() 으로 PNG 를 만드는데, 크롬은 메인 스레드의 PNG 를 '한가한 틈'
@@ -483,20 +595,13 @@ function ocrBlob(c) {
 
 const canvasToPng = (c) => new Promise((res, rej) => c.toBlob(async (b) => (b ? res(new Uint8Array(await b.arrayBuffer())) : rej(new Error('PNG 변환 실패'))), 'image/png'));
 
-/** 카메라 워터마크(사진 아래쪽 흰 글씨 — 갤럭시 'Galaxy S25 Ultra · 날짜 시간' 등)를 찾아 RGBA 를 직접 고친다. 찾으면 상자 반환 */
-function eraseCameraMark(px, w, h, name, notes) {
-  const mk = window.Scan.findCameraMark(px, w, h);
-  if (!mk) { notes.push(`${name}: 카메라 워터마크(사진 아래쪽 흰 글씨)를 찾지 못해 그대로 두었습니다`); return null; }
-  window.Scan.eraseMark(px, w, h, mk);
-  notes.push(`${name}: 카메라 워터마크(사진 아래쪽 흰 글씨)를 찾아 둘레 종이 색으로 지웠습니다`);
-  return mk;
-}
+const eraseCameraMark = (...a) => window.ScanJob.eraseCameraMark(...a);
 
 /**
  * '원본 그대로'에서 워터마크 지우기: 원본 사진 데이터는 그대로 두고, 워터마크 상자만 PNG 조각으로 만들어
  * PDF 에서 사진 위에 덮는다. 반환: imgpdf 의 patches 배열 또는 null
  */
-async function markPatch(it, notes) {
+async function markPatch(it, notes, unmark) {
   // 색 변환 없이 풀어야 PDF 에 그대로 들어간 원본 사진(DeviceRGB)과 덮는 조각의 색이 같다
   const raw = { colorSpaceConversion: 'none' };
   let bmp = await decodeImage(it.bytes, it.type, raw);
@@ -511,73 +616,55 @@ async function markPatch(it, notes) {
   const px = cx.getImageData(0, 0, W, H).data;
   c.width = c.height = 0;
   await nextFrame();
-  const mk = window.Scan.findCameraMark(px, W, H);
-  if (!mk) { notes.push(`${it.name}: 카메라 워터마크(사진 아래쪽 흰 글씨)를 찾지 못해 그대로 두었습니다`); return null; }
-  window.Scan.eraseMark(px, W, H, mk);
+  const at = (it.boxes || []).map((b) => ({ x0: Math.max(0, Math.floor(b.x0 * W)), y0: Math.max(0, Math.floor(b.y0 * H)), x1: Math.min(W, Math.ceil(b.x1 * W)), y1: Math.min(H, Math.ceil(b.y1 * H)) })).filter((b) => b.x1 > b.x0 && b.y1 > b.y0);
+  await window.ScanJob.eraseBoxes(px, W, H, it, notes);
+  if (unmark) { const mk = eraseCameraMark(px, W, H, it.name, notes); if (mk) at.push(mk); }
   // 조각은 상자 전체를 불투명으로 만든다(바뀐 화소만 남기고 둘레를 투명하게 하면 캔버스가 투명 화소의 색을 검정으로
   // 저장해, 보기 프로그램이 줄여 그릴 때 경계가 검은 잔줄로 보였다 — 시험으로 확인)
-  const bw = mk.x1 - mk.x0, bh = mk.y1 - mk.y0, out = new ImageData(bw, bh);
-  for (let y = 0; y < bh; y++) out.data.set(px.subarray(((mk.y0 + y) * W + mk.x0) * 4, ((mk.y0 + y) * W + mk.x1) * 4), y * bw * 4);
+  const list = [];
+  for (const b of at) list.push({ bytes: await cropPng(px, W, b), x: b.x0, y: b.y0, w: b.x1 - b.x0, h: b.y1 - b.y0, W, H });
+  return list.length ? list : null;
+}
+/** 화소 배열에서 상자만 잘라 PNG 로 */
+async function cropPng(px, W, b) {
+  const bw = b.x1 - b.x0, bh = b.y1 - b.y0, out = new ImageData(bw, bh);
+  for (let y = 0; y < bh; y++) out.data.set(px.subarray(((b.y0 + y) * W + b.x0) * 4, ((b.y0 + y) * W + b.x1) * 4), y * bw * 4);
   const pc = document.createElement('canvas'); pc.width = bw; pc.height = bh;
   pc.getContext('2d').putImageData(out, 0, 0);
-  const bytes = await canvasToPng(pc);
-  pc.width = pc.height = 0;
-  notes.push(`${it.name}: 카메라 워터마크(사진 아래쪽 흰 글씨)를 찾아 둘레 종이 색으로 덮었습니다(원본 사진 데이터는 그대로)`);
-  return [{ bytes, x: mk.x0, y: mk.y0, w: bw, h: bh, W, H }];
+  const bytes = await canvasToPng(pc); pc.width = pc.height = 0;
+  return bytes;
 }
 
-/** 문서 보정 1장: 원본 해상도로 펴기 → 조명 평탄화 → PNG(enc 를 주면 그 형식) */
-async function scanOne(it, fix, notes, enc = canvasToPng) {
-  const { mode, warp, curl: straighten, unmark } = fix;
-  let bmp = await decodeImage(it.bytes, it.type);
-  let k = 1;
-  if (bmp.width * bmp.height > MAX_SCAN_PIXELS) {
-    k = Math.sqrt(MAX_SCAN_PIXELS / (bmp.width * bmp.height));
-    bmp.close();
-    bmp = await decodeImage(it.bytes, it.type, { resizeWidth: Math.round(it.w * k), resizeHeight: Math.round(it.h * k), resizeQuality: 'high' });
-    notes.push(`${it.name}: 메모리 보호를 위해 ${bmp.width}×${bmp.height}px로 줄여 보정했습니다`);
+/**
+ * 사진 1장 보정. 계산은 사진마다 새로 띄운 작업자(scanjob.js)에서 하고, 끝나면 작업자를 없애 메모리를 통째로 돌려받는다.
+ * 화면 쪽에서 계산하던 때에는 큰 사진의 화소 버퍼 여러 벌(장당 수백 MB)이 정리되기 전에 다음 사진이 시작됐고,
+ * 계산하는 동안 화면도 멈춰 있었다(사용자 폰: 한 장 하고 다음 장에서 멈춤).
+ */
+let scanWorker = null;
+function scanInWorker(job) {
+  return new Promise((ok, no) => {
+    const w = scanWorker = new Worker('scanjob.js');
+    cancelFn = () => { w.terminate(); scanWorker = null; };
+    $('#busyBar').removeAttribute('value'); // 한 장 안에서는 얼마나 남았는지 알 수 없으므로 움직이는 막대로
+    const end = (f, v) => { w.terminate(); if (scanWorker === w) scanWorker = null; f(v); };
+    w.onmessage = (e) => { if (e.data.step) $('#busySub').textContent = `${job.label || ''}${e.data.step}`; else if (e.data.error) end(no, new Error(e.data.error)); else end(ok, e.data); };
+    w.onerror = (e) => { e.preventDefault(); end(no, new Error(e.message || '작업자를 띄우지 못했습니다')); };
+    w.postMessage(job);
+  });
+}
+async function scanJob(it, fix, notes, kind = 'png', only = false) {
+  const job = { only, kind, fix, label: $('#busySub').textContent.replace(/ 사진 보정 중$/, '') + ' · ',
+    it: { name: it.name, blob: new Blob([it.bytes], { type: it.type || 'image/jpeg' }), w: it.w, h: it.h, quad: it.quad, quadSrc: it.quadSrc, boxes: it.boxes, keepInk: it.keepInk } };
+  let r;
+  if (typeof Worker === 'function' && typeof OffscreenCanvas === 'function') {
+    try { r = await scanInWorker(job); } catch (e) { console.warn('작업자 실패, 화면 쪽에서 다시 계산', e); }
   }
-  const sw = bmp.width, sh = bmp.height;
-  const c = document.createElement('canvas'); c.width = sw; c.height = sh;
-  const cx = c.getContext('2d'); cx.drawImage(bmp, 0, 0); bmp.close();
-  const src = cx.getImageData(0, 0, sw, sh).data;
-  c.width = c.height = 0;
-  if (unmark) { eraseCameraMark(src, sw, sh, it.name, notes); await nextFrame(); }
-  if (!warp && it.quadSrc !== 'full' && (straighten || mode !== 'flat')) notes.push(`${it.name}: 종이 밖 배경까지 함께 보정되어 종이 둘레가 얼룩지거나 모양이 어색할 수 있습니다. [틀어진 것 바로잡기]도 함께 체크하면 종이만 남아 깨끗합니다`);
-  if (warp && it.quadSrc === 'full') notes.push(`${it.name}: 종이 모서리를 찾지 못해 틀어진 것을 바로잡지 못했습니다. 사진 목록의 [모서리 맞추기]로 네 모서리를 맞춘 뒤 다시 눌러 주세요`);
-  const q = scaleQuad(warp ? it.quad : fullQuad(it.w, it.h), sw / it.w);
-  const sz = window.Scan.outSize(q);
-  // 휜 종이 펴기: 축소본(긴 변 1600px)으로 원근 보정해 긴 직선의 휨을 재고, 원본 해상도로 펼 때 한 번에 반영
-  let disp = null;
-  if (straighten) {
-    const k2 = Math.min(1, 1600 / Math.max(sz.w, sz.h));
-    const pw = Math.max(1, Math.round(sz.w * k2)), ph = Math.max(1, Math.round(sz.h * k2));
-    const small = window.Scan.warp(src, sw, sh, q, pw, ph);
-    const g = new Uint8Array(pw * ph);
-    for (let j = 0; j < g.length; j++) g[j] = (small[j * 4] * 299 + small[j * 4 + 1] * 587 + small[j * 4 + 2] * 114) / 1000;
-    await nextFrame();
-    const curl = window.Scan.measureCurl(g, pw, ph);
-    if (curl) {
-      disp = window.Scan.dispGrid(curl, sz.w, sz.h);
-      const r = (v) => (v / k2).toFixed(1);
-      notes.push(`${it.name}: 가로선 ${curl.hLines}개·세로선 ${curl.vLines}개를 기준으로 휜 종이를 폈습니다(선의 휨 평균 ${r(curl.before)}px → 계산상 ${r(curl.after)}px)`);
-    } else notes.push(`${it.name}: 기준이 될 긴 직선이 부족하거나 휨이 거의 없어 휜 종이 펴기는 하지 않았습니다`);
-    await nextFrame();
-  }
-  const warped = window.Scan.warp(src, sw, sh, q, sz.w, sz.h, disp);
-  await nextFrame();
-  const flat = mode === 'flat' ? new Uint8ClampedArray(warped) : window.Scan.flatten(warped, sz.w, sz.h, mode); // flat: 펴기만, 색은 그대로
-  const oc = document.createElement('canvas'); oc.width = sz.w; oc.height = sz.h;
-  oc.getContext('2d').putImageData(new ImageData(flat, sz.w, sz.h), 0, 0);
-  const out = await enc(oc);
-  oc.width = oc.height = 0;
-  return out;
+  if (!r) r = await window.ScanJob.run(job, () => nextFrame());
+  notes.push(...r.notes);
+  return r.bytes;
 }
 
 /* ---------- 사진 → 사진(보정만) ---------- */
-const canvasToJpeg = (c) => new Promise((ok, no) => c.toBlob(async (b) => {
-  if (b) ok(new Uint8Array(await b.arrayBuffer())); else no(new Error('사진을 저장 형식으로 바꾸지 못했습니다(메모리 부족일 수 있음).'));
-}, 'image/jpeg', 0.95));
 const photoOut = () => document.querySelector('input[name=pout]:checked').value; // pdf | jpg | png
 function photoNameHint() {
   const k = photoOut(), base = photoItems.length ? photoItems[0].name.replace(/\.[^.]+$/, '') : '사진';
@@ -604,53 +691,24 @@ function syncPhotoOut() {
 document.querySelectorAll('input[name=pout]').forEach((e) => e.addEventListener('change', syncPhotoOut));
 syncPhotoOut();
 
-/** '원본 그대로' + 사진으로 저장: 워터마크만 지운다. 찾지 못했으면 null(고칠 것이 없음) */
-async function unmarkOne(it, notes, enc) {
-  const bmp = await decodeImage(it.bytes, it.type);
-  if (bmp.width * bmp.height > 110e6) { bmp.close(); notes.push(`${it.name}: 사진이 너무 커서 워터마크를 지우지 못했습니다`); return null; }
-  const c = document.createElement('canvas'); c.width = bmp.width; c.height = bmp.height;
-  const cx = c.getContext('2d', { willReadFrequently: true }); cx.drawImage(bmp, 0, 0); bmp.close();
-  const im = cx.getImageData(0, 0, c.width, c.height);
-  await nextFrame();
-  let out = null;
-  if (eraseCameraMark(im.data, c.width, c.height, it.name, notes)) { cx.putImageData(im, 0, 0); out = await enc(c); }
-  c.width = c.height = 0;
-  return out;
-}
-
-/** 예/아니오 묻는 창. 반환: true(예) */
-function ask(title, body, yes, no) {
-  return new Promise((done) => {
-    const d = document.createElement('div'); d.className = 'busy ask'; d.setAttribute('role', 'dialog'); d.setAttribute('aria-modal', 'true');
-    d.innerHTML = `<div class="box"><p><b>${esc(title)}</b></p><p class="askbody">${esc(body)}</p><div class="row"><button class="btn" data-v="0">${esc(no)}</button><button class="btn danger" data-v="1">${esc(yes)}</button></div></div>`;
-    d.querySelectorAll('button').forEach((b) => { b.onclick = () => { d.remove(); done(b.dataset.v === '1'); }; });
-    document.body.appendChild(d); d.querySelector('button').focus();
-  });
-}
-/**
- * 보정한 사진을 저장한 뒤 기존 사진을 지울지 묻는다(앱에서만 — 웹 페이지는 갤러리 사진을 지울 수 없다).
- * 저장에 성공한 사진의 원본만, 사진마다 한 번만 묻는다. 지우기는 안드로이드의 확인 창을 거쳐 휴지통으로 보낸다.
- */
-async function askTrash(saved) {
-  const its = [...new Set(saved.map((f) => f.src))].filter((it) => it && !it.trashAsked);
-  if (!APP || !its.length) return;
-  its.forEach((it) => { it.trashAsked = true; });
-  const n = its.length;
-  if (!await ask('기존 사진을 삭제할까요?', `보정한 사진은 저장했습니다. 보정하기 전 사진 ${n}장을 휴지통으로 보냅니다. 이어서 안드로이드가 사진을 보여 주며 한 번 더 확인합니다.`, '삭제', '그대로 두기')) return;
+/** 보정한 사진을 저장한 뒤 그 원본을 휴지통으로 보낸다(앱에서만). 안드로이드가 확인 창을 한 번 띄운다 — 앱이 없앨 수 없는 창이다 */
+async function trashOriginals(saved) {
+  const its = [...new Set(saved.map((f) => f.src))].filter((it) => it && !it.trashed), n = its.length;
+  if (!APP || !n) return toast('원본은 이미 휴지통으로 보냈습니다.');
   try {
     const j = await appCall('trash', JSON.stringify(its.map((it) => ({ name: it.name, size: it.bytes.length }))));
-    if (j.done >= n) toast(`기존 사진 ${n}장을 휴지통으로 보냈습니다.`);
-    else if (j.done) alert(`기존 사진 ${n}장 가운데 ${j.done}장만 휴지통으로 보냈습니다. 나머지는 갤러리에서 직접 지워 주세요.`);
-    else if (j.why === 'no') toast('기존 사진을 그대로 두었습니다.');
-    else alert(j.why === 'old' ? '안드로이드 11보다 낮은 기기에서는 앱이 사진을 지울 수 없습니다. 갤러리에서 직접 지워 주세요.'
-      : '이 사진은 어디에 있는 것인지 확인할 수 없어 지우지 않았습니다(클라우드 사진 등). 갤러리에서 직접 지워 주세요.');
-  } catch (e) { alert('기존 사진을 지우지 못했습니다: ' + e.message); }
+    if (j.done >= n) { its.forEach((it) => { it.trashed = true; }); toast(`저장했습니다. 원본 ${n}장은 휴지통으로 보냈습니다.`); }
+    else if (j.done) alert(`원본 ${n}장 가운데 ${j.done}장만 휴지통으로 보냈습니다. 나머지는 갤러리에서 직접 지워 주세요.`);
+    else if (j.why === 'no') toast('저장했습니다. 원본은 그대로 두었습니다.');
+    else alert('보정한 사진은 저장했습니다. ' + (j.why === 'old' ? '안드로이드 11보다 낮은 기기에서는 앱이 원본을 지울 수 없습니다. 갤러리에서 직접 지워 주세요.'
+      : '다만 원본이 갤러리 어디에 있는지 확인할 수 없어 지우지 못했습니다(클라우드 사진 등). 갤러리에서 직접 지워 주세요.'));
+  } catch (e) { alert('보정한 사진은 저장했지만 원본을 지우지 못했습니다: ' + e.message); }
 }
 
 async function photosToPhotos(fix) {
   const { mode, unmark } = fix;
-  const kind = photoOut(), enc = kind === 'png' ? canvasToPng : canvasToJpeg, type = kind === 'png' ? 'image/png' : 'image/jpeg';
-  if (mode === 'none' && !unmark) return alert('고칠 내용이 없습니다. [보정]에서 필요한 것을 체크해 주세요.');
+  const kind = photoOut(), type = kind === 'png' ? 'image/png' : 'image/jpeg';
+  if (mode === 'none' && !unmark && !photoItems.some((it) => it.boxes && it.boxes.length)) return alert('고칠 내용이 없습니다. [보정]에서 필요한 것을 체크해 주세요.');
   const typed = $('#photoName').value.trim().replace(/\.(pdf|jpe?g|png)$/i, '');
   await run('사진 보정 중…', async () => {
     const files = [], notes = [], used = new Set();
@@ -658,7 +716,7 @@ async function photosToPhotos(fix) {
       const it = photoItems[k];
       progress(k, photoItems.length, `${k + 1} / ${photoItems.length} 사진 보정 중`);
       await nextFrame();
-      const bytes = mode === 'none' ? await unmarkOne(it, notes, enc) : await scanOne(it, fix, notes, enc);
+      const bytes = await scanJob(it, fix, notes, kind, mode === 'none');
       if (!bytes) continue;
       const base = typed ? typed + (photoItems.length > 1 ? '_' + String(k + 1).padStart(2, '0') : '') : it.name.replace(/\.[^.]+$/, '') + '_보정';
       let name = `${base}.${kind}`;
@@ -666,12 +724,12 @@ async function photosToPhotos(fix) {
       used.add(name);
       files.push({ name, bytes, type, src: it });
     }
-    files.noZip = true; files.onSaved = askTrash;
-    if (!APP && files.length) notes.push('웹에서는 기존 사진을 지울 수 없습니다. 지우시려면 갤러리에서 지워 주세요(앱에서는 저장한 뒤 물어봅니다)');
+    files.noZip = true; files.canTrash = APP;
+    if (!APP && files.length) notes.push('웹에서는 기존 사진을 지울 수 없습니다. 지우시려면 갤러리에서 지워 주세요(앱에서는 [저장 후 원본삭제]를 쓸 수 있습니다)');
     const extra = notes.length ? `<p class="hint">※ ${notes.map(esc).join('<br>※ ')}</p>` : '';
-    showResult(files, files.length ? `사진 보정 완료: ${files.length}장 (${fix.how}). 원본 사진은 그대로 있습니다.`
+    showResult(files, files.length ? `사진 보정 완료: ${files.length}장 (${fix.how || '지정한 곳 지우기'})`
       : '고칠 것을 찾지 못해 새 사진을 만들지 않았습니다. [보정]에서 "틀어진 것 바로잡기"를 체크하면 종이를 반듯하게 폅니다.', extra);
-  });
+  }, true);
 }
 
 async function startOcrWith(name, bytes) {
@@ -706,10 +764,10 @@ $('#photoRun').addEventListener('click', async () => {
           notes.push(`${it.name}: JPG·PNG가 아니어서 픽셀 그대로 PNG로 바꿔 넣었습니다`);
         }
         // 원본 사진은 늘리지 않는다: '자동'이면 사진 비율 그대로
-        const patches = unmark ? await markPatch(it, notes) : null;
+        const patches = unmark || (it.boxes && it.boxes.length) ? await markPatch(it, notes, unmark) : null;
         imgs.push({ name: it.name, bytes, pageMode: pageSel === 'auto' ? 'fit' : pageSel, patches });
       } else {
-        imgs.push({ name: it.name, bytes: await scanOne(it, fix, notes), pageMode: pageSel });
+        imgs.push({ name: it.name, bytes: await scanJob(it, fix, notes), pageMode: pageSel });
       }
     }
     progress(photoItems.length, photoItems.length, 'PDF 저장 중');
@@ -723,7 +781,7 @@ $('#photoRun').addEventListener('click', async () => {
       b.onclick = () => startOcrWith(made.name, made.bytes);
       $('#resultActions').appendChild(b);
     }
-  });
+  }, true);
   if (goOcr && made) await startOcrWith(made.name, made.bytes);
 });
 

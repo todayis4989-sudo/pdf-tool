@@ -112,3 +112,5 @@ footer { text-align: center; color: var(--muted); font-size: .8rem; padding: 20p
 .ask .askbody { text-align: left; line-height: 1.55; }
 .ask .row { justify-content: flex-end; margin-top: 12px; }
 .btn.danger { background: #c0392b; color: #fff; border-color: #c0392b; }
+.sub3 { margin-left: 26px; }
+.sub3[hidden] { display: none; }

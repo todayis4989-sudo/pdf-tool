@@ -526,7 +526,8 @@ async function markPatch(it, notes) {
 }
 
 /** 문서 보정 1장: 원본 해상도로 펴기 → 조명 평탄화 → PNG(enc 를 주면 그 형식) */
-async function scanOne(it, mode, notes, straighten, unmark, enc = canvasToPng) {
+async function scanOne(it, fix, notes, enc = canvasToPng) {
+  const { mode, warp, curl: straighten, unmark } = fix;
   let bmp = await decodeImage(it.bytes, it.type);
   let k = 1;
   if (bmp.width * bmp.height > MAX_SCAN_PIXELS) {
@@ -541,8 +542,9 @@ async function scanOne(it, mode, notes, straighten, unmark, enc = canvasToPng) {
   const src = cx.getImageData(0, 0, sw, sh).data;
   c.width = c.height = 0;
   if (unmark) { eraseCameraMark(src, sw, sh, it.name, notes); await nextFrame(); }
-  if (it.quadSrc === 'full') notes.push(`${it.name}: 종이 모서리를 찾지 못해 기울기를 펴지 못했습니다. 사진 목록의 [모서리 맞추기]로 네 모서리를 맞춘 뒤 다시 눌러 주세요`);
-  const q = scaleQuad(it.quad, sw / it.w);
+  if (!warp && it.quadSrc !== 'full' && (straighten || mode !== 'flat')) notes.push(`${it.name}: 종이 밖 배경까지 함께 보정되어 종이 둘레가 얼룩지거나 모양이 어색할 수 있습니다. [틀어진 것 바로잡기]도 함께 체크하면 종이만 남아 깨끗합니다`);
+  if (warp && it.quadSrc === 'full') notes.push(`${it.name}: 종이 모서리를 찾지 못해 틀어진 것을 바로잡지 못했습니다. 사진 목록의 [모서리 맞추기]로 네 모서리를 맞춘 뒤 다시 눌러 주세요`);
+  const q = scaleQuad(warp ? it.quad : fullQuad(it.w, it.h), sw / it.w);
   const sz = window.Scan.outSize(q);
   // 휜 종이 펴기: 축소본(긴 변 1600px)으로 원근 보정해 긴 직선의 휨을 재고, 원본 해상도로 펼 때 한 번에 반영
   let disp = null;
@@ -580,16 +582,20 @@ function photoNameHint() {
   const k = photoOut(), base = photoItems.length ? photoItems[0].name.replace(/\.[^.]+$/, '') : '사진';
   return k === 'pdf' ? base + '.pdf' : `${base}_보정.${k}`;
 }
-const pnoneHtml = $('#pnoneText').innerHTML;
-let autoMode = false; // 사진으로 저장을 골라 앱이 '기울기만 펴기'로 바꿔 둔 상태(PDF 로 돌아가면 되돌린다)
-document.querySelectorAll('input[name=pmode]').forEach((e) => e.addEventListener('change', () => { autoMode = false; }));
+/** 체크한 보정. mode: none(원본 그대로) | flat(색은 그대로, 펴기만) | bw | gray | color */
+function photoFix() {
+  const warp = $('#photoWarp').checked, curl = $('#photoCurl').checked, white = $('#photoWhite').checked, unmark = $('#photoMark').checked;
+  const mode = white ? document.querySelector('input[name=pcolor]:checked').value : (warp || curl ? 'flat' : 'none');
+  const how = [warp && '틀어진 것 바로잡기', curl && '휜 종이 펴기', white && '그림자 제거' + { bw: '(흑백)', gray: '(회색조)', color: '' }[mode], unmark && '워터마크 지우기'].filter(Boolean).join(' + ');
+  return { warp, curl, unmark, mode, how };
+}
+let autoFix = false; // 사진으로 저장을 골라 앱이 펴기를 켜 둔 상태(PDF 로 돌아가면 되돌린다)
+['#photoWarp', '#photoCurl', '#photoWhite'].forEach((q) => $(q).addEventListener('change', () => { autoFix = false; $('#whiteKind').hidden = !$('#photoWhite').checked; }));
 function syncPhotoOut() {
   const img = photoOut() !== 'pdf';
-  // 사진으로 저장하면서 '원본 그대로'면 고칠 것이 없다 → '기울기만 펴기'를 골라 둔다
-  const cur = document.querySelector('input[name=pmode]:checked').value;
-  const pick = (v) => { document.querySelector(`input[name=pmode][value=${v}]`).checked = true; };
-  if (img && cur === 'none') { pick('flat'); autoMode = true; } else if (!img && autoMode) { pick('none'); autoMode = false; }
-  $('#pnoneText').innerHTML = img ? '워터마크만 지우기 <span class="hint">(펴기·밝기 보정은 하지 않음)</span>' : pnoneHtml;
+  // 사진으로 저장하면서 아무 보정도 없으면 고칠 것이 없다 → 펴기를 켜 둔다
+  if (img && photoFix().mode === 'none') { $('#photoWarp').checked = $('#photoCurl').checked = true; autoFix = true; }
+  else if (!img && autoFix) { $('#photoWarp').checked = $('#photoCurl').checked = false; autoFix = false; }
   if (photoItems.length) $('#photoName').placeholder = photoNameHint();
   document.querySelectorAll('#photo .pdfonly').forEach((e) => { e.hidden = img; });
   $('#photoRun').textContent = img ? '사진 보정하기' : 'PDF 만들기';
@@ -640,9 +646,10 @@ async function askTrash(saved) {
   } catch (e) { alert('기존 사진을 지우지 못했습니다: ' + e.message); }
 }
 
-async function photosToPhotos(mode, unmark) {
+async function photosToPhotos(fix) {
+  const { mode, unmark } = fix;
   const kind = photoOut(), enc = kind === 'png' ? canvasToPng : canvasToJpeg, type = kind === 'png' ? 'image/png' : 'image/jpeg';
-  if (mode === 'none' && !unmark) return alert('고칠 내용이 없습니다. 보정 방법(기울기만 펴기 등)을 고르거나 [카메라 워터마크 지우기]를 켜 주세요.');
+  if (mode === 'none' && !unmark) return alert('고칠 내용이 없습니다. [보정]에서 필요한 것을 체크해 주세요.');
   const typed = $('#photoName').value.trim().replace(/\.(pdf|jpe?g|png)$/i, '');
   await run('사진 보정 중…', async () => {
     const files = [], notes = [], used = new Set();
@@ -650,7 +657,7 @@ async function photosToPhotos(mode, unmark) {
       const it = photoItems[k];
       progress(k, photoItems.length, `${k + 1} / ${photoItems.length} 사진 보정 중`);
       await nextFrame();
-      const bytes = mode === 'none' ? await unmarkOne(it, notes, enc) : await scanOne(it, mode, notes, $('#photoCurl').checked, unmark, enc);
+      const bytes = mode === 'none' ? await unmarkOne(it, notes, enc) : await scanOne(it, fix, notes, enc);
       if (!bytes) continue;
       const base = typed ? typed + (photoItems.length > 1 ? '_' + String(k + 1).padStart(2, '0') : '') : it.name.replace(/\.[^.]+$/, '') + '_보정';
       let name = `${base}.${kind}`;
@@ -661,9 +668,8 @@ async function photosToPhotos(mode, unmark) {
     files.noZip = true; files.onSaved = askTrash;
     if (!APP && files.length) notes.push('웹에서는 기존 사진을 지울 수 없습니다. 지우시려면 갤러리에서 지워 주세요(앱에서는 저장한 뒤 물어봅니다)');
     const extra = notes.length ? `<p class="hint">※ ${notes.map(esc).join('<br>※ ')}</p>` : '';
-    const how = { none: '워터마크 지우기', flat: '기울기만 펴기', bw: '흑백 선명', gray: '회색조', color: '컬러' }[mode];
-    showResult(files, files.length ? `사진 보정 완료: ${files.length}장 (${how}). 원본 사진은 그대로 있습니다.`
-      : '고칠 것을 찾지 못해 새 사진을 만들지 않았습니다. [보정]에서 "기울기만 펴기"를 고르면 종이를 반듯하게 폅니다.', extra);
+    showResult(files, files.length ? `사진 보정 완료: ${files.length}장 (${fix.how}). 원본 사진은 그대로 있습니다.`
+      : '고칠 것을 찾지 못해 새 사진을 만들지 않았습니다. [보정]에서 "틀어진 것 바로잡기"를 체크하면 종이를 반듯하게 폅니다.', extra);
   });
 }
 
@@ -677,12 +683,12 @@ async function startOcrWith(name, bytes) {
 
 $('#photoRun').addEventListener('click', async () => {
   if (!photoItems.length) return alert('먼저 사진을 추가하세요.');
-  const mode = document.querySelector('input[name=pmode]:checked').value;
-  if (photoOut() !== 'pdf') return photosToPhotos(mode, $('#photoMark').checked);
+  const fix = photoFix(), { mode, unmark } = fix;
+  if (photoOut() !== 'pdf') return photosToPhotos(fix);
   const pageSel = $('#photoPage').value;
   let name = ($('#photoName').value.trim() || $('#photoName').placeholder || '사진.pdf');
   if (!/\.pdf$/i.test(name)) name += '.pdf';
-  const goOcr = $('#photoOcr').checked, unmark = $('#photoMark').checked;
+  const goOcr = $('#photoOcr').checked;
   let made = null;
   await run('PDF 만드는 중…', async () => {
     const imgs = [], notes = [];
@@ -702,7 +708,7 @@ $('#photoRun').addEventListener('click', async () => {
         const patches = unmark ? await markPatch(it, notes) : null;
         imgs.push({ name: it.name, bytes, pageMode: pageSel === 'auto' ? 'fit' : pageSel, patches });
       } else {
-        imgs.push({ name: it.name, bytes: await scanOne(it, mode, notes, $('#photoCurl').checked, unmark), pageMode: pageSel });
+        imgs.push({ name: it.name, bytes: await scanOne(it, fix, notes), pageMode: pageSel });
       }
     }
     progress(photoItems.length, photoItems.length, 'PDF 저장 중');
@@ -711,7 +717,7 @@ $('#photoRun').addEventListener('click', async () => {
     made = { name, bytes: r.bytes };
     if (!goOcr) {
       const extra = notes.length ? `<p class="hint">※ ${notes.map(esc).join('<br>※ ')}</p>` : '';
-      showResult([made], `PDF 만들기 완료: ${r.pages}쪽 (${{ none: '원본 그대로', flat: '기울기만 펴기' }[mode] || '문서 스캔 보정'})`, extra);
+      showResult([made], `PDF 만들기 완료: ${r.pages}쪽 (${mode === 'none' ? '원본 그대로' : fix.how})`, extra);
       const b = document.createElement('button'); b.className = 'btn'; b.textContent = '이 PDF로 글자 인식';
       b.onclick = () => startOcrWith(made.name, made.bytes);
       $('#resultActions').appendChild(b);

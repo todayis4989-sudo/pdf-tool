@@ -124,6 +124,7 @@ function showResult(files, msg, extraHtml = '') {
   $('#resultMsg').innerHTML = msg + extraHtml;
   const acts = $('#resultActions'); acts.innerHTML = '';
   const list = $('#resultList'); list.innerHTML = '';
+  const left = new Set(files), kept = (f) => { left.delete(f); if (!left.size && files.onSaved) files.onSaved(); }; // 모두 저장하면 화면을 비운다
   const fsize = (f) => (f.bytes.size !== undefined ? f.bytes.size : f.bytes.length); // 영상 조각은 Blob
   if (files.length > 1 && !files.noZip) {
     const z = document.createElement('button'); z.className = 'btn primary'; z.textContent = `ZIP 한 파일로 모두 저장 (${files.length}개)`;
@@ -149,6 +150,7 @@ function showResult(files, msg, extraHtml = '') {
       }
       if (del && saved.length) await trashOriginals(saved);
       z.disabled = false; z.textContent = label;
+      saved.forEach(kept);
     };
     acts.appendChild(z);
     }
@@ -161,7 +163,7 @@ function showResult(files, msg, extraHtml = '') {
     const li = document.createElement('li');
     li.innerHTML = `<span class="fn">${esc(f.name)}</span><span class="sz">${fmtSize(fsize(f))}${f.note ? ' · ' + esc(f.note) : ''}</span>`;
     const b = document.createElement('button'); b.className = 'btn small'; b.textContent = '저장';
-    b.onclick = async () => { b.disabled = true; const ok = await download(f.name, f.bytes, f.type); if (ok) b.textContent = '저장됨 ✓'; b.disabled = false; };
+    b.onclick = async () => { b.disabled = true; const ok = await download(f.name, f.bytes, f.type); if (ok) b.textContent = '저장됨 ✓'; b.disabled = false; if (ok) kept(f); };
     if (/^image\//.test(f.type || '')) { // 보정한 사진은 바로 눈으로 확인하게
       // 원본 크기 그림을 그대로 띄우면 한 장에 수십 MB 가 화면 쪽에 남았다(시험: 장마다 약 65MB 씩 쌓임) → 줄인 그림만 둔다
       const cv = document.createElement('canvas'); cv.className = 'rprev'; cv.setAttribute('role', 'img'); cv.setAttribute('aria-label', f.name);
@@ -172,7 +174,7 @@ function showResult(files, msg, extraHtml = '') {
     li.appendChild(b);
     if (files.canTrash) {
       const d = document.createElement('button'); d.className = 'btn small danger'; d.textContent = '저장 후 원본삭제';
-      d.onclick = async () => { d.disabled = b.disabled = true; if (await download(f.name, f.bytes, f.type)) { b.textContent = '저장됨 ✓'; await trashOriginals([f]); } d.disabled = b.disabled = false; };
+      d.onclick = async () => { d.disabled = b.disabled = true; const ok = await download(f.name, f.bytes, f.type); if (ok) { b.textContent = '저장됨 ✓'; await trashOriginals([f]); } d.disabled = b.disabled = false; if (ok) kept(f); };
       li.appendChild(d);
     }
     list.appendChild(li);
@@ -664,6 +666,21 @@ async function scanJob(it, fix, notes, kind = 'png', only = false) {
   return r.bytes;
 }
 
+/** 저장이 끝나면 사진 목록·결과를 비우고 처음 화면으로. 고른 보정 항목은 그대로 둔다 */
+function photoReset(files, more = []) {
+  photoItems.forEach((it) => { it.prev.width = it.thumb.width = 0; });
+  photoItems.length = 0; $('#photoName').value = ''; $('#photoName').placeholder = photoNameHint(); renderPhotos();
+  document.querySelectorAll('#resultList canvas').forEach((c) => { c.width = 0; });
+  window.scrollTo({ top: 0, behavior: 'smooth' });
+  if (!APP) toast('저장했습니다. 다음 사진을 추가하세요.'); // 앱은 저장·원본 삭제 결과를 이미 알렸다
+  if (!more.length) { $('#resultList').innerHTML = $('#resultActions').innerHTML = ''; $('#result').hidden = true; return; } // 사진은 깨끗이 비운다
+  showNote(files.length > 1 ? `저장했습니다 — ${files.length}장` : `저장했습니다 — ${files[0].name}`);
+  const add = (t, cls, fn) => { const b = document.createElement('button'); b.className = 'btn ' + cls; b.textContent = t; b.onclick = fn; $('#resultActions').appendChild(b); };
+  if (navigator.canShare || APP) add('방금 저장한 것 공유', '', () => share(files));
+  more.forEach((m) => add(m[0], '', m[1]));
+}
+const foldNotes = (notes) => (notes.length ? `<details class="hint"><summary>자세히</summary>※ ${notes.map(esc).join('<br>※ ')}</details>` : '');
+
 /* ---------- 사진 → 사진(보정만) ---------- */
 const photoOut = () => document.querySelector('input[name=pout]:checked').value; // pdf | jpg | png
 function photoNameHint() {
@@ -674,8 +691,9 @@ function photoNameHint() {
 function photoFix() {
   const warp = $('#photoWarp').checked, curl = $('#photoCurl').checked, white = $('#photoWhite').checked, unmark = $('#photoMark').checked;
   const mode = white ? document.querySelector('input[name=pcolor]:checked').value : (warp || curl ? 'flat' : 'none');
-  const how = [warp && '틀어진 것 바로잡기', curl && '휜 종이 펴기', white && '그림자 제거' + { bw: '(흑백)', gray: '(회색조)', color: '' }[mode], unmark && '워터마크 지우기'].filter(Boolean).join(' + ');
-  return { warp, curl, unmark, mode, how };
+  const clean = white && mode !== 'gray' && $('#photoClean').checked;
+  const how = [warp && '틀어진 것 바로잡기', curl && '휜 종이 펴기', white && '그림자 제거' + { bw: '(흑백)', gray: '(회색조)', color: '' }[mode], clean && '뒷면 비침 지우기', unmark && '워터마크 지우기'].filter(Boolean).join(' + ');
+  return { warp, curl, unmark, mode, clean, how };
 }
 let autoFix = false; // 사진으로 저장을 골라 앱이 펴기를 켜 둔 상태(PDF 로 돌아가면 되돌린다)
 ['#photoWarp', '#photoCurl', '#photoWhite'].forEach((q) => $(q).addEventListener('change', () => { autoFix = false; $('#whiteKind').hidden = !$('#photoWhite').checked; }));
@@ -689,7 +707,26 @@ function syncPhotoOut() {
   $('#photoRun').textContent = img ? '사진 보정하기' : 'PDF 만들기';
 }
 document.querySelectorAll('input[name=pout]').forEach((e) => e.addEventListener('change', syncPhotoOut));
-syncPhotoOut();
+// 고른 항목을 기억해 다음에 열 때 그대로 둔다
+const PHOTO_OPTS = ['photoWarp', 'photoCurl', 'photoWhite', 'photoClean', 'photoMark'];
+const syncClean = () => { $('#photoCleanRow').hidden = document.querySelector('input[name=pcolor]:checked').value === 'gray'; };
+try {
+  const o = JSON.parse(localStorage.getItem('photoOpts') || 'null');
+  if (o) {
+    PHOTO_OPTS.forEach((k) => { if (typeof o[k] === 'boolean') $('#' + k).checked = o[k]; });
+    for (const k of ['pout', 'pcolor']) { const e = document.querySelector(`input[name=${k}][value="${o[k]}"]`); if (e) e.checked = true; }
+    $('#whiteKind').hidden = !$('#photoWhite').checked;
+  }
+} catch { /* 저장소를 못 쓰면 기본값 */ }
+$('#photo').addEventListener('change', (e) => {
+  if (!/^(checkbox|radio)$/.test(e.target.type)) return;
+  syncClean();
+  const o = {}; PHOTO_OPTS.forEach((k) => { o[k] = $('#' + k).checked; });
+  for (const k of ['pout', 'pcolor']) o[k] = document.querySelector(`input[name=${k}]:checked`).value;
+  try { localStorage.setItem('photoOpts', JSON.stringify(o)); } catch { /* 무시 */ }
+});
+syncClean(); syncPhotoOut();
+if (!APP) { $('#webTag').hidden = $('#webNote').hidden = false; }
 
 /** 보정한 사진을 저장한 뒤 그 원본을 휴지통으로 보낸다(앱에서만). 안드로이드가 확인 창을 한 번 띄운다 — 앱이 없앨 수 없는 창이다 */
 async function trashOriginals(saved) {
@@ -724,9 +761,8 @@ async function photosToPhotos(fix) {
       used.add(name);
       files.push({ name, bytes, type, src: it });
     }
-    files.noZip = true; files.canTrash = APP;
-    if (!APP && files.length) notes.push('웹에서는 기존 사진을 지울 수 없습니다. 지우시려면 갤러리에서 지워 주세요(앱에서는 [저장 후 원본삭제]를 쓸 수 있습니다)');
-    const extra = notes.length ? `<p class="hint">※ ${notes.map(esc).join('<br>※ ')}</p>` : '';
+    files.noZip = true; files.canTrash = APP; files.onSaved = () => photoReset(files);
+    const extra = foldNotes(notes);
     showResult(files, files.length ? `사진 보정 완료: ${files.length}장 (${fix.how || '지정한 곳 지우기'})`
       : '고칠 것을 찾지 못해 새 사진을 만들지 않았습니다. [보정]에서 "틀어진 것 바로잡기"를 체크하면 종이를 반듯하게 폅니다.', extra);
   }, true);
@@ -775,8 +811,9 @@ $('#photoRun').addEventListener('click', async () => {
     notes.push(...r.notes);
     made = { name, bytes: r.bytes };
     if (!goOcr) {
-      const extra = notes.length ? `<p class="hint">※ ${notes.map(esc).join('<br>※ ')}</p>` : '';
-      showResult([made], `PDF 만들기 완료: ${r.pages}쪽 (${mode === 'none' ? '원본 그대로' : fix.how})`, extra);
+      const extra = foldNotes(notes), out = [made];
+      out.onSaved = () => photoReset(out, [['이 PDF로 글자 인식', () => startOcrWith(made.name, made.bytes)]]);
+      showResult(out, `PDF 만들기 완료: ${r.pages}쪽 (${mode === 'none' ? '원본 그대로' : fix.how})`, extra);
       const b = document.createElement('button'); b.className = 'btn'; b.textContent = '이 PDF로 글자 인식';
       b.onclick = () => startOcrWith(made.name, made.bytes);
       $('#resultActions').appendChild(b);

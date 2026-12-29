@@ -37,7 +37,7 @@
 
   /** 문서 보정 1장: 원본 해상도로 펴기 → 조명 평탄화 → PNG(enc 를 주면 그 형식) */
   async function scanOne(it, fix, notes, enc, tick) {
-    const { mode, warp, curl: straighten, unmark } = fix;
+    const { mode, warp, curl: straighten, unmark, clean } = fix;
     let bmp = await decode(it.blob);
     let k = 1;
     if (bmp.width * bmp.height > MAX_SCAN_PIXELS) {
@@ -79,7 +79,7 @@
     let warped = S().warp(src, sw, sh, q, sz.w, sz.h, disp);
     src = null; // 다 쓴 원본 화소를 놓아 준다
     await tick(mode === 'flat' ? '색은 그대로 두는 중' : '그림자 지우는 중');
-    const flat = mode === 'flat' ? new Uint8ClampedArray(warped.buffer || warped) : S().flatten(warped, sz.w, sz.h, mode); // flat: 펴기만, 색은 그대로
+    const flat = mode === 'flat' ? new Uint8ClampedArray(warped.buffer || warped) : S().flatten(warped, sz.w, sz.h, mode, clean); // flat: 펴기만, 색은 그대로
     const oc = canvas(sz.w, sz.h);
     oc.getContext('2d').putImageData(new ImageData(flat, sz.w, sz.h), 0, 0);
     warped = null;

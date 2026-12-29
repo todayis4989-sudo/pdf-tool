@@ -121,3 +121,7 @@ footer { text-align: center; color: var(--muted); font-size: .8rem; padding: 20p
 #boxEd .quadbar b { white-space: nowrap; }
 #boxEd .quadbtns { flex-wrap: nowrap; }
 #boxEd .quadbtns .btn { padding-left: 10px; padding-right: 10px; flex: 1; }
+
+.webtag{margin-left:8px;padding:1px 7px;border:1px solid currentColor;border-radius:6px;font-size:12px;font-weight:500;vertical-align:middle;opacity:.85}
+details.hint summary{cursor:pointer}
+#boxUndo, #boxClear { white-space: nowrap; }

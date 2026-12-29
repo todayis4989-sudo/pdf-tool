@@ -352,7 +352,7 @@
    * 각 점을 배경 밝기로 나눠 종이를 흰색(255)으로 만든다. 글씨의 상대적 진하기는 유지된다.
    * mode: 'color'(색 유지) | 'gray'(회색조) | 'bw'(흑백, 조명 보정 이진화)
    */
-  function flatten(rgba, w, h, mode = 'color') {
+  function flatten(rgba, w, h, mode = 'color', clean = false) {
     const f = Math.max(1, Math.round(Math.max(w, h) / 400)); // 축소 배율
     const bw = Math.ceil(w / f), bh = Math.ceil(h / f);
     const small = new Float32Array(bw * bh);
@@ -394,7 +394,7 @@
     bg = box(box(bg, true), false);
     // 위 지도는 칸마다 가장 밝은 점(잡티·종이 결)이라 실제 종이보다 밝다 → 나누면 종이가 회색으로 남는다.
     // 칸마다 '지도 대비 실제 종이 밝기'를 다시 재서(글씨·선을 뺀 화소의 평균) 지도를 고친다.
-    if (mode !== 'bw') {
+    if (mode !== 'bw' || clean) {
       const ratio = new Float32Array(bw * bh).fill(-1);
       for (let y = 0; y < bh; y++) for (let x = 0; x < bw; x++) {
         const b = bg[y * bw + x]; let q = 0, n = 0;
@@ -413,8 +413,9 @@
       }
       bg = o;
     }
-    const out = new Uint8ClampedArray(w * h * 4);
     const gray = mode !== 'color';
+    if (clean && mode !== 'gray') return cleanInk(rgba, w, h, bg, f, bw, bh, r, gray);
+    const out = new Uint8ClampedArray(w * h * 4);
     const tint = gray ? null : paperTint(rgba, w, h, bg, f, bw, bh, r * 2);
     for (let y = 0; y < h; y++) {
       const fy = Math.min(bh - 1, Math.max(0, (y + 0.5) / f - 0.5)), y0 = fy | 0, y1 = Math.min(bh - 1, y0 + 1), ty = fy - y0;
@@ -448,6 +449,82 @@
       const P = (typeof module === 'object' && module.exports) ? require('./preprocess.js') : self.Preprocess;
       const b = P.adaptive(g, w, h, Math.max(15, Math.round(Math.min(w, h) / 30)), 0.12);
       for (let j = 0; j < b.length; j++) out[j * 4] = out[j * 4 + 1] = out[j * 4 + 2] = b[j];
+    }
+    return out;
+  }
+
+  /**
+   * 앞면 잉크만 남기고 나머지(뒷면 비침·종이 얼룩·잔점)는 흰색으로.
+   * 종이를 1 로 볼 때 펜·인쇄의 심은 0.2~0.55, 뒷면 비침은 0.78 이상이다(실제 답안지로 잰 값).
+   *  1) 심(0.62 미만) 또는 뚜렷한 색에서 시작해 0.74 미만으로 이어진 곳까지가 획
+   *  2) 획 둘레 몇 px 은 번진 가장자리이므로 함께 남긴다
+   *  3) 넓게 고른 회색(회색 칠·사진)은 비침이 아니므로 남긴다
+   * bw: true 면 흑백(가장자리는 부드럽게), 아니면 색을 살린다. 연필처럼 흐린 글씨는 지워질 수 있어 고르는 항목으로 둔다.
+   */
+  function cleanInk(rgba, w, h, bg, f, bw, bh, r, mono) {
+    const N = w * h, INK = 158, GROW = 189, EDGE = 235; // 0.62, 0.74, 0.92 × 255
+    const out = new Uint8ClampedArray(N * 4), n = new Uint8Array(N), col = mono ? null : new Uint8Array(N);
+    const tint = mono ? null : paperTint(rgba, w, h, bg, f, bw, bh, r * 2);
+    const X0 = new Int32Array(w), X1 = new Int32Array(w), TX = new Float32Array(w);
+    for (let x = 0; x < w; x++) { const fx = Math.min(bw - 1, Math.max(0, (x + 0.5) / f - 0.5)); X0[x] = fx | 0; X1[x] = Math.min(bw - 1, X0[x] + 1); TX[x] = fx - X0[x]; }
+    for (let y = 0; y < h; y++) {
+      const fy = Math.min(bh - 1, Math.max(0, (y + 0.5) / f - 0.5)), y0 = fy | 0, r0 = y0 * bw, r1 = Math.min(bh - 1, y0 + 1) * bw, ty = fy - y0;
+      for (let x = 0; x < w; x++) {
+        const tx = TX[x], a = r0 + X0[x], c = r0 + X1[x], d = r1 + X0[x], e = r1 + X1[x];
+        const w00 = (1 - tx) * (1 - ty), w10 = tx * (1 - ty), w01 = (1 - tx) * ty, w11 = tx * ty;
+        const b = Math.max(1, bg[a] * w00 + bg[c] * w10 + bg[d] * w01 + bg[e] * w11), k = 255 / b;
+        const j = y * w + x, i = j * 4;
+        n[j] = Math.min(255, lum(rgba, i) * k);
+        if (mono) continue;
+        const mix = (t) => t[a] * w00 + t[c] * w10 + t[d] * w01 + t[e] * w11;
+        const R = rgba[i] * k / mix(tint[0]), G = rgba[i + 1] * k / mix(tint[1]), B = rgba[i + 2] * k / mix(tint[2]);
+        out[i] = R; out[i + 1] = G; out[i + 2] = B;
+        col[j] = Math.min(255, (Math.max(R, G, B) - Math.min(R, G, B)) * Math.min(1, b / 140)); // 어두운 자리의 색 잡음은 낮춰 본다
+      }
+    }
+    // 창 크기 win 의 가로·세로 합(적분 영상 없이 줄 단위로)
+    const wide = Math.max(9, Math.round(w / 130)) | 1, hw = wide >> 1, keep = new Uint8Array(N); // 1 획, 2 가장자리
+    {
+      const cs = new Uint16Array(w), full = wide * wide * 0.96;
+      for (let y = 0; y < h; y++) {
+        for (let x = 0; x < w; x++) { if (y + hw < h && n[(y + hw) * w + x] < 217) cs[x]++; if (y - hw - 1 >= 0 && n[(y - hw - 1) * w + x] < 217) cs[x]--; }
+        if (y === 0) for (let yy = 0; yy < Math.min(h, hw); yy++) for (let x = 0; x < w; x++) if (n[yy * w + x] < 217) cs[x]++;
+        let q = 0;
+        for (let x = 0; x < w; x++) {
+          q += cs[x]; if (x >= wide) q -= cs[x - wide];
+          if (q >= full) keep[y * w + x - hw] = 4; // 넓은 회색
+        }
+      }
+    }
+    let q = new Int32Array(1 << 16);
+    const tiny = Math.max(2, (w / 1000) ** 2 * 1.4), CS = 34, CG = 18;
+    for (let s = 0; s < N; s++) {
+      if (keep[s] === 1 || keep[s] === 3) continue;
+      if (!(n[s] < INK || keep[s] === 4 || (col && col[s] > CS))) continue;
+      let len = 1; q[0] = s; keep[s] = 1;
+      for (let p = 0; p < len; p++) {
+        const j = q[p], x = j % w;
+        if (len + 8 > q.length) { const t = new Int32Array(q.length * 2); t.set(q); q = t; }
+        for (let dy = -w; dy <= w; dy += w) for (let dx = -1; dx <= 1; dx++) {
+          const m = j + dy + dx;
+          if (m < 0 || m >= N || (dx < 0 && x === 0) || (dx > 0 && x === w - 1) || keep[m] === 1 || keep[m] === 3) continue;
+          if (n[m] < GROW || keep[m] === 4 || (col && col[m] > CG)) { keep[m] = 1; q[len++] = m; }
+        }
+      }
+      if (len < tiny) for (let p = 0; p < len; p++) keep[q[p]] = 3; // 먼지 점
+    }
+    // 획 둘레 R px 의 번진 가장자리
+    const R = Math.max(1, Math.round(w / 1000));
+    for (let y = 0; y < h; y++) for (let x = 0, last = -1e9; x < w; x++) { const j = y * w + x; if (keep[j] === 1) { if (x - last > 1) for (let t = Math.max(0, last + R + 1, x - R); t < x; t++) if (keep[y * w + t] !== 1) keep[y * w + t] = 2; last = x; } else if (x - last <= R) keep[j] = 2; else if (keep[j]) keep[j] = 0; }
+    const near = new Int32Array(w).fill(-1e9), v = new Uint8Array(N);
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) { const j = y * w + x; if (keep[j]) near[x] = y; if (y - near[x] <= R) v[j] = 1; }
+    near.fill(1e9);
+    for (let y = h - 1; y >= 0; y--) for (let x = 0; x < w; x++) { const j = y * w + x; if (keep[j]) near[x] = y; if (near[x] - y <= R) v[j] = 1; }
+    for (let j = 0, i = 0; j < N; j++, i += 4) {
+      out[i + 3] = 255;
+      if (!v[j]) { out[i] = out[i + 1] = out[i + 2] = 255; continue; }
+      if (mono) { const t = Math.max(0, Math.min(1, (n[j] - 102) / 107)); out[i] = out[i + 1] = out[i + 2] = 255 * t * t * (3 - 2 * t); continue; } // 0.40 이하 검정, 0.82 이상 흰색
+      if (n[j] > 217 && col[j] <= CG) { const t = Math.min(1, (n[j] - 217) / (EDGE - 217)); out[i] += (255 - out[i]) * t; out[i + 1] += (255 - out[i + 1]) * t; out[i + 2] += (255 - out[i + 2]) * t; }
     }
     return out;
   }

@@ -365,7 +365,7 @@ function renderPhotos() {
     const li = document.createElement('li');
     const src = { auto: '자동으로 찾음', frame: '인쇄 테두리 기준', full: '사진 전체', manual: '직접 맞춤' }[it.quadSrc];
     li.innerHTML = `<div class="thumbrow"><span class="tc"></span><div><div class="name">${i + 1}. ${esc(it.name)}</div>
-      <div class="meta">${it.w}×${it.h}px · ${fmtSize(it.bytes.length)} · 모서리: ${src}</div></div></div>
+      <div class="meta">${it.w}×${it.h}px · ${fmtSize(it.bytes.length)} · 모서리: ${src}${it.note ? ' · ' + esc(it.note) : ''}</div></div></div>
       <div class="ctrl"><button class="btn grow">모서리 맞추기</button><button class="btn grow">지울 곳 지정${it.boxes && it.boxes.length ? ` (${it.boxes.length})` : ''}</button>
       <button class="btn" title="위로">▲</button><button class="btn" title="아래로">▼</button><button class="btn" title="빼기">✕</button></div>`;
     li.querySelector('.tc').appendChild(it.thumb);
@@ -406,7 +406,7 @@ async function addPhotos(files, shot = false) {
       let bmp;
       try { bmp = await decodeImage(bytes, f.type); }
       catch { errs.push(`${f.name}: 이 기기에서 열 수 없는 형식입니다(예: HEIC). 카메라 설정에서 JPG로 저장하거나 JPG로 바꿔 주세요.`); continue; }
-      const it = { shot, f35: f.f35 || 0, name: f.name, bytes, type: f.type, w: bmp.width, h: bmp.height,
+      const it = { shot, note: f.note || '', f35: f.f35 || 0, name: f.name, bytes, type: f.type, w: bmp.width, h: bmp.height,
         prev: canvasFromBitmap(bmp, 1400), thumb: canvasFromBitmap(bmp, 128) };
       bmp.close();
       const pd = it.prev.getContext('2d').getImageData(0, 0, it.prev.width, it.prev.height);

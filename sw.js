@@ -1,11 +1,10 @@
 /* 오프라인 캐시용 서비스 워커 (tools/gen_sw.py 가 생성 — 직접 고치지 말 것) */
-const VERSION = '673272572e4b';
+const VERSION = '5b3616b584e9';
 const CACHE = 'pdf-tool-' + VERSION;
-const ASSETS = [["./","d58766e4ee215d12"],
+const ASSETS = [["./","8fde3f533fca6d4f"],
 [".nojekyll","e3b0c44298fc1c14"],
-["app.css","224f56c548f7fcec"],
-["app.js","89d651ea14fffbf7"],
-["camera.js","7939637a0fe0f916"],
+["app.css","abd38073ddf05eea"],
+["app.js","593d759c47180b61"],
 ["imgpdf.js","c7718dae321a0d3f"],
 ["licenses.html","066b8178b497e223"],
 ["manifest.webmanifest","d32576db3bc4682f"],
@@ -13,8 +12,8 @@ const ASSETS = [["./","d58766e4ee215d12"],
 ["ocrlayer.js","af50f3f823e1cb69"],
 ["pdfcore.js","7ddc49b5301bd6fb"],
 ["preprocess.js","2f651c8d5e0cf68c"],
-["scan.js","81159b772587c2ad"],
-["scanjob.js","261d72eda4fc2d4e"],
+["scan.js","834cd9a272d92a1b"],
+["scanjob.js","4286ba1debb5c0b3"],
 ["icons/icon-192-maskable.png","65e855f10da21df1"],
 ["icons/icon-192.png","922145854fdc543c"],
 ["icons/icon-512-maskable.png","2129ce9492ef96c6"],
@@ -225,7 +224,7 @@ const ASSETS = [["./","d58766e4ee215d12"],
 ["lib/tesseract/core/LICENSE","c6596eb7be8581c1"],
 ["lib/tesseract/core/tesseract-core-lstm.wasm.js","775a35df6f2ae100"],
 ["lib/tesseract/core/tesseract-core-simd-lstm.wasm.js","9d7c43fb206dc9f4"],
-["index.html","d58766e4ee215d12"]];
+["index.html","8fde3f533fca6d4f"]];
 
 async function tell(msg) {
   for (const c of await self.clients.matchAll({ includeUncontrolled: true })) c.postMessage(msg);

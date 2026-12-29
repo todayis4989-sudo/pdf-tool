@@ -32,7 +32,7 @@ import java.util.UUID;
  */
 public class MainActivity extends Activity {
     static final int PORT = 18765; // 고정: 출처가 같아야 저장해 둔 인식 결과(IndexedDB)를 다시 찾는다
-    private static final int REQ_FILE = 1, REQ_TRASH = 3, REQ_CAMERA = 4;
+    private static final int REQ_FILE = 1, REQ_TRASH = 3;
 
     private WebView web;
     private LocalServer server;
@@ -87,33 +87,7 @@ public class MainActivity extends Activity {
         }
     }
 
-    private android.webkit.PermissionRequest camAsk; // 안드로이드 권한 창의 답을 기다리는 카메라 요청
-
-    /** 웹뷰의 카메라 요청에 답한다. 앱 안 화면이 카메라만 달라고 할 때만 허용(마이크 등은 거절) */
-    private void answerCam(android.webkit.PermissionRequest r, boolean yes) {
-        if (yes) r.grant(new String[]{android.webkit.PermissionRequest.RESOURCE_VIDEO_CAPTURE}); else r.deny();
-    }
-
-    @Override
-    public void onRequestPermissionsResult(int req, String[] names, int[] res) {
-        if (req != REQ_CAMERA || camAsk == null) return;
-        android.webkit.PermissionRequest r = camAsk;
-        camAsk = null;
-        answerCam(r, checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED);
-    }
-
     final class Chrome extends WebChromeClient {
-        @Override public void onPermissionRequest(android.webkit.PermissionRequest r) {
-            String from = String.valueOf(r.getOrigin());
-            boolean mine = from.equals(origin) || from.equals(origin + "/");
-            String[] want = r.getResources();
-            if (!mine || want.length != 1 || !android.webkit.PermissionRequest.RESOURCE_VIDEO_CAPTURE.equals(want[0])) { r.deny(); return; }
-            if (checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) { answerCam(r, true); return; }
-            if (camAsk != null) camAsk.deny();
-            camAsk = r;
-            requestPermissions(new String[]{Manifest.permission.CAMERA}, REQ_CAMERA);
-        }
-        @Override public void onPermissionRequestCanceled(android.webkit.PermissionRequest r) { if (camAsk == r) camAsk = null; }
         @Override public boolean onShowFileChooser(WebView v, ValueCallback<Uri[]> cb, FileChooserParams p) {
             if (fileCb != null) fileCb.onReceiveValue(null);
             fileCb = cb;

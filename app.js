@@ -363,9 +363,9 @@ function renderPhotos() {
   const ol = $('#photoList'); ol.innerHTML = '';
   photoItems.forEach((it, i) => {
     const li = document.createElement('li');
-    const src = { auto: '자동으로 찾음', frame: '인쇄 테두리 기준', full: '사진 전체', view: '화면에 보인 범위', manual: '직접 맞춤' }[it.quadSrc];
+    const src = { auto: '자동으로 찾음', frame: '인쇄 테두리 기준', full: '사진 전체', manual: '직접 맞춤' }[it.quadSrc];
     li.innerHTML = `<div class="thumbrow"><span class="tc"></span><div><div class="name">${i + 1}. ${esc(it.name)}</div>
-      <div class="meta">${it.w}×${it.h}px · ${fmtSize(it.bytes.length)} · 모서리: ${src}${it.note ? ' · ' + esc(it.note) : ''}</div></div></div>
+      <div class="meta">${it.w}×${it.h}px · ${fmtSize(it.bytes.length)} · 모서리: ${src}</div></div></div>
       <div class="ctrl"><button class="btn grow">모서리 맞추기</button><button class="btn grow">지울 곳 지정${it.boxes && it.boxes.length ? ` (${it.boxes.length})` : ''}</button>
       <button class="btn" title="위로">▲</button><button class="btn" title="아래로">▼</button><button class="btn" title="빼기">✕</button></div>`;
     li.querySelector('.tc').appendChild(it.thumb);
@@ -380,23 +380,8 @@ function renderPhotos() {
   if (photoItems.length && !$('#photoName').value) $('#photoName').placeholder = photoNameHint();
 }
 
-$('#photoFiles').addEventListener('change', (ev) => { const files = [...ev.target.files]; ev.target.value = ''; return addPhotos(files); });
-/** 앱 안에서 바로 찍기. 찍은 원본은 갤러리에 저장하지 않으므로 지울 원본도 생기지 않는다 */
-function openCam() {
-  window.DocCam.open({ onShots: async (files, go) => { await addPhotos(files, true); if (go && photoItems.length) $('#photoRun').click(); } });
-}
-if (window.DocCam.canUse()) { $('#camOpen').hidden = false; $('#camOpen').onclick = openCam; }
-/** 찍은 사진의 결과에 붙이는 단추: 다시 찍기(방금 찍은 것만 버림), 원본도 저장 */
-function shotActions() {
-  const its = photoItems.filter((it) => it.shot); if (!its.length) return;
-  const add = (t, fn) => { const b = document.createElement('button'); b.className = 'btn'; b.textContent = t; b.onclick = () => fn(b); $('#resultActions').appendChild(b); };
-  if (its.length === 1) add('다시 찍기', () => {
-    const it = its[0]; photoItems.splice(photoItems.indexOf(it), 1); it.prev.width = it.thumb.width = 0; renderPhotos(); clearResult(); openCam();
-  });
-  add('찍은 원본도 저장', async (b) => { b.disabled = true; let ok = true; for (const it of its) ok = (await download(it.name, it.bytes, it.type)) && ok; b.disabled = false; if (ok) b.textContent = '원본 저장됨 ✓'; });
-}
-const nextShot = (its) => (its.some((it) => it.shot) ? [['다음 장 찍기', openCam]] : []);
-async function addPhotos(files, shot = false) {
+$('#photoFiles').addEventListener('change', async (ev) => {
+  const files = [...ev.target.files]; ev.target.value = '';
   await run('사진 읽는 중…', async () => {
     const errs = [];
     for (let k = 0; k < files.length; k++) {
@@ -406,23 +391,16 @@ async function addPhotos(files, shot = false) {
       let bmp;
       try { bmp = await decodeImage(bytes, f.type); }
       catch { errs.push(`${f.name}: 이 기기에서 열 수 없는 형식입니다(예: HEIC). 카메라 설정에서 JPG로 저장하거나 JPG로 바꿔 주세요.`); continue; }
-      const it = { shot, note: f.note || '', f35: f.f35 || 0, name: f.name, bytes, type: f.type, w: bmp.width, h: bmp.height,
+      const it = { name: f.name, bytes, type: f.type, w: bmp.width, h: bmp.height,
         prev: canvasFromBitmap(bmp, 1400), thumb: canvasFromBitmap(bmp, 128) };
       bmp.close();
-      const k2 = it.w / it.prev.width, pw = it.prev.width, ph = it.prev.height;
-      let vr = null; // 찍을 때 화면에 보이던 범위(사진이 화면보다 넓게 찍힌 경우): 그 안에서만 종이를 찾는다
-      if (f.view) {
-        const v = window.DocCam.findView(f.view, f.view.width, f.view.height, it.prev, pw, ph), m = v.w * 0.01;
-        const x0 = Math.max(0, Math.round(v.x - m)), y0 = Math.max(0, Math.round(v.y - m)), x1 = Math.min(pw, Math.round(v.x + v.w + m)), y1 = Math.min(ph, Math.round(v.y + v.h + m));
-        if ((x1 - x0) * (y1 - y0) < 0.97 * pw * ph) vr = { x: x0, y: y0, w: x1 - x0, h: y1 - y0 };
-        f.view.width = 0; f.view = null;
-      }
-      const a = vr || { x: 0, y: 0, w: pw, h: ph }, pd = it.prev.getContext('2d').getImageData(a.x, a.y, a.w, a.h);
-      const det = window.Scan.findPage(pd.data, a.w, a.h), shift = (q) => q.map((p) => ({ x: p.x + a.x, y: p.y + a.y }));
-      it.auto = det.found ? scaleQuad(shift(det.quad), k2) : null;
+      const pd = it.prev.getContext('2d').getImageData(0, 0, it.prev.width, it.prev.height);
+      const det = window.Scan.findPage(pd.data, it.prev.width, it.prev.height);
+      const k2 = it.w / it.prev.width;
+      it.auto = det.found ? scaleQuad(det.quad, k2) : null;
       it.autoSrc = det.by === 'frame' ? 'frame' : 'auto';
-      it.quad = it.auto || (vr ? scaleQuad(shift(fullQuad(vr.w, vr.h)), k2) : fullQuad(it.w, it.h));
-      it.quadSrc = det.found ? it.autoSrc : vr ? 'view' : 'full';
+      it.quad = it.auto || fullQuad(it.w, it.h);
+      it.quadSrc = det.found ? it.autoSrc : 'full';
       it.inset = det.inset || null; it.cut = !!det.cut; // 사각틀 기준일 때: 편 그림에서 틀이 놓이는 자리, 바깥을 잘랐는지
       photoItems.push(it);
       await nextFrame();
@@ -430,7 +408,7 @@ async function addPhotos(files, shot = false) {
     renderPhotos();
     if (errs.length) alert(errs.join('\n\n'));
   });
-}
+});
 
 /** 모서리 편집기: 손가락으로 네 점을 끈다. 끄는 동안 손가락 아래를 3배 확대해 보여 준다. */
 function editQuad(it) {
@@ -686,7 +664,7 @@ function scanInWorker(job) {
 }
 async function scanJob(it, fix, notes, kind = 'png', only = false) {
   const job = { only, kind, fix, label: $('#busySub').textContent.replace(/ 사진 보정 중$/, '') + ' · ',
-    it: { name: it.name, blob: new Blob([it.bytes], { type: it.type || 'image/jpeg' }), w: it.w, h: it.h, quad: it.quad, quadSrc: it.quadSrc, inset: it.inset, cut: it.cut, f35: it.f35, boxes: it.boxes, keepInk: it.keepInk } };
+    it: { name: it.name, blob: new Blob([it.bytes], { type: it.type || 'image/jpeg' }), w: it.w, h: it.h, quad: it.quad, quadSrc: it.quadSrc, inset: it.inset, cut: it.cut, boxes: it.boxes, keepInk: it.keepInk } };
   let r;
   if (typeof Worker === 'function' && typeof OffscreenCanvas === 'function') {
     try { r = await scanInWorker(job); } catch (e) { console.warn('작업자 실패, 화면 쪽에서 다시 계산', e); }
@@ -746,7 +724,7 @@ if (!APP) { $('#webTag').hidden = $('#webNote').hidden = false; }
 
 /** 보정한 사진을 저장한 뒤 그 원본을 휴지통으로 보낸다(앱에서만). 안드로이드가 확인 창을 한 번 띄운다 — 앱이 없앨 수 없는 창이다 */
 async function trashOriginals(saved) {
-  const its = [...new Set(saved.map((f) => f.src))].filter((it) => it && !it.trashed && !it.shot), n = its.length;
+  const its = [...new Set(saved.map((f) => f.src))].filter((it) => it && !it.trashed), n = its.length;
   if (!APP || !n) return toast('원본은 이미 휴지통으로 보냈습니다.');
   try {
     const j = await appCall('trash', JSON.stringify(its.map((it) => ({ name: it.name, size: it.bytes.length }))));
@@ -777,11 +755,10 @@ async function photosToPhotos(fix) {
       used.add(name);
       files.push({ name, bytes, type, src: it });
     }
-    files.noZip = true; files.canTrash = APP && photoItems.some((it) => !it.shot); files.onSaved = () => photoReset(files, nextShot(photoItems));
+    files.noZip = true; files.canTrash = APP; files.onSaved = () => photoReset(files);
     const extra = foldNotes(notes);
     showResult(files, files.length ? `사진 보정 완료: ${files.length}장 (${fix.how || '지정한 곳 지우기'})`
       : '고칠 것을 찾지 못해 새 사진을 만들지 않았습니다. [보정]에서 "틀어진 것 바로잡기"를 체크하면 종이를 반듯하게 폅니다.', extra);
-    shotActions();
   }, true);
 }
 
@@ -829,12 +806,11 @@ $('#photoRun').addEventListener('click', async () => {
     made = { name, bytes: r.bytes };
     if (!goOcr) {
       const extra = foldNotes(notes), out = [made];
-      out.onSaved = () => photoReset(out, [['이 PDF로 글자 인식', () => startOcrWith(made.name, made.bytes)], ...nextShot(photoItems)]);
+      out.onSaved = () => photoReset(out, [['이 PDF로 글자 인식', () => startOcrWith(made.name, made.bytes)]]);
       showResult(out, `PDF 만들기 완료: ${r.pages}쪽 (${mode === 'none' ? '원본 그대로' : fix.how})`, extra);
       const b = document.createElement('button'); b.className = 'btn'; b.textContent = '이 PDF로 글자 인식';
       b.onclick = () => startOcrWith(made.name, made.bytes);
       $('#resultActions').appendChild(b);
-      shotActions();
     }
   }, true);
   if (goOcr && made) await startOcrWith(made.name, made.bytes);

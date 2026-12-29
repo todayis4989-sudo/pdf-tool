@@ -58,7 +58,6 @@
 
   <!-- 사진 → PDF -->
   <section id="photo" class="panel">
-    <button id="camOpen" class="btn primary block" hidden>바로 찍어 보정</button>
     <label class="btn primary block">사진 추가<input type="file" id="photoFiles" accept="image/*" multiple hidden></label>
     <p class="hint">PDF로 묶거나, 보정만 해서 사진으로 저장합니다. PDF는 사진 한 장이 한 쪽이 되고 위에서부터 순서대로 묶입니다. 핸드폰을 세로로 들고 찍은 사진도 자동으로 바로 세웁니다.</p>
     <ol id="photoList" class="list"></ol>
@@ -183,17 +182,6 @@
   </div>
 </div>
 
-<div id="cam" class="cam" hidden>
-  <div class="quadbar"><b>문서 찍기</b><span class="hint">화면에 보이는 그대로 찍힙니다</span><button class="btn small" id="camTorch" hidden>조명 켜기</button></div>
-  <div class="camwrap"><video id="camView" playsinline muted autoplay></video><div id="camFlash"></div><p id="camMsg" hidden></p></div>
-  <label class="opt camopt"><input type="checkbox" id="camMany"> 여러 장 이어 찍기 <span class="hint">(끄면 한 장 찍고 바로 보정)</span></label>
-  <div class="cambtns">
-    <div><button class="btn" id="camClose">닫기</button><img id="camLast" alt="방금 찍은 사진" hidden></div>
-    <button id="camShot" aria-label="찍기" disabled></button>
-    <div><button class="btn primary" id="camDone" hidden></button></div>
-  </div>
-</div>
-
 <div id="busy" class="busy" hidden>
   <div class="box">
     <p id="busyMsg">처리 중…</p>
@@ -218,7 +206,6 @@
 <script src="scan.js"></script>
 <script src="scanjob.js"></script>
 <script src="mp4cut.js"></script>
-<script src="camera.js"></script>
 <script type="module" src="app.js"></script>
 </body>
 </html>

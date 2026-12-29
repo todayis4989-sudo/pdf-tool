@@ -493,10 +493,10 @@
         let ax = 1e9, bx = 0, sy = 0; for (const j of c) { const x = j % w; if (x < ax) ax = x; if (x > bx) bx = x; sy += (j / w) | 0; }
         if (left ? bx < edge : ax > edge) l.push({ c, y: sy / c.length, near: left ? bx : ax });
       }
-      const big = l.filter((o) => o.c.length >= w / 100), ys = big.map((o) => o.y).sort((a, b) => a - b), rows = []; for (const y of ys) if (!rows.length || y - rows[rows.length - 1] > h * 0.012) rows.push(y);
+      const big = l.filter((o) => o.c.length >= w / 100), ys = big.map((o) => o.y).sort((a, b) => a - b), rows = []; for (const y of ys) if (!rows.length || y - rows[rows.length - 1] > h * 0.022) rows.push(y); // 고리마다 구멍과 쇠가 따로 잡히므로 가까운 것은 하나로
       if (rows.length < 10 || rows[rows.length - 1] - rows[0] < h * 0.5) continue;
       const gaps = rows.slice(1).map((y, i) => y - rows[i]), m = gaps.slice().sort((a, b) => a - b)[gaps.length >> 1];
-      if (m > h * 0.06 || gaps.filter((v) => Math.abs(v - m) < m * 0.25).length < gaps.length * 0.6) continue; // 간격이 고르지 않으면 글씨일 수 있다
+      if (m > h * 0.037 || /* 답안지 줄 간격(약 0.04)보다 촘촘해야 스프링 */ gaps.filter((v) => Math.abs(v - m) < m * 0.25).length < gaps.length * 0.6) continue; // 간격이 고르지 않으면 글씨일 수 있다
       const near = big.map((o) => o.near).sort((a, b) => (left ? a - b : b - a)), lim = near[Math.floor(near.length * 0.95)] + (left ? 1 : -1) * w * 0.008;
       for (const o of l) if (left ? o.near <= lim : o.near >= lim) out.push(o.c);
     }
@@ -590,6 +590,10 @@
         for (let p = 0; p < len; p++) { const x = q[p] % w, y = (q[p] / w) | 0; if (x < ax) ax = x; if (x > bx) bx = x; if (y < ay) ay = y; if (y > by) by = y; }
         drop = (ax < 3 || bx > w - 4) && Math.min((bx - ax) / w, (by - ay) / h) < 0.06 && Math.max((bx - ax) / w, (by - ay) / h) < 0.15;
         if (!drop && col && (ax < 3 || bx > w - 4) && bx - ax < w * 0.025) { let c = 0; for (let p = 0; p < len; p++) c += col[q[p]]; drop = c / len > CG; } // 끝에 붙은 색 띠 = 종이 밖 책상
+        if (!drop && inset && (ax < 2 || bx > w - 3 || ay < 2 || by > h - 3)) { // 사각틀 바깥에서만 놀면서 사진 끝에 넓게 붙은 것 = 종이 밖
+          let t = 0, u = 0; const g = w * 0.01; for (let p = 0; p < len; p++) { const x = q[p] % w, y = (q[p] / w) | 0; if (x > inset[0] * w - g && x < inset[2] * w + g && y > inset[1] * h - g && y < inset[3] * h + g) { t = u = 0; break; } if (y < 2 || y > h - 3) t++; if (x < 2 || x > w - 3) u++; }
+          drop = t > w * 0.06 || u > w * 0.02;
+        }
         if (!drop && (bx < w * 0.1 || ax > w * 0.9) && bx - ax < w * 0.05 && by - ay < w * 0.05) side.push(q.slice(0, len));
       }
       if (drop) for (let p = 0; p < len; p++) keep[q[p]] = 3;

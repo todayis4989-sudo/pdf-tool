@@ -465,6 +465,9 @@
     const N = w * h, INK = 158, GROW = 189, EDGE = 235; // 0.62, 0.74, 0.92 × 255
     const out = new Uint8ClampedArray(N * 4), n = new Uint8Array(N), col = mono ? null : new Uint8Array(N);
     const tint = mono ? null : paperTint(rgba, w, h, bg, f, bw, bh, r * 2);
+    // 종이의 보통 '초록 ÷ 밝기' 비율(누런 종이·푸른 종이에서도 초록 성분을 밝기와 나란히 견주려고)
+    let gk = 1;
+    if (mono) { const t = []; for (let j = 0; j < N; j += 997) { const v = lum(rgba, j * 4); if (v > 60) t.push(v / Math.max(1, rgba[j * 4 + 1])); } t.sort((a, b) => a - b); if (t.length) gk = t[t.length >> 1]; }
     const X0 = new Int32Array(w), X1 = new Int32Array(w), TX = new Float32Array(w);
     for (let x = 0; x < w; x++) { const fx = Math.min(bw - 1, Math.max(0, (x + 0.5) / f - 0.5)); X0[x] = fx | 0; X1[x] = Math.min(bw - 1, X0[x] + 1); TX[x] = fx - X0[x]; }
     for (let y = 0; y < h; y++) {
@@ -474,7 +477,8 @@
         const w00 = (1 - tx) * (1 - ty), w10 = tx * (1 - ty), w01 = (1 - tx) * ty, w11 = tx * ty;
         const b = Math.max(1, bg[a] * w00 + bg[c] * w10 + bg[d] * w01 + bg[e] * w11), k = 255 / b;
         const j = y * w + x, i = j * 4;
-        n[j] = Math.min(255, lum(rgba, i) * k);
+        const lv = lum(rgba, i);
+        n[j] = Math.min(255, (mono ? Math.min(lv, (lv + rgba[i + 1] * gk) / 2) : lv) * k); // 흑백: 빨간 펜은 초록 성분이 어두워 그만큼 진하게 본다
         if (mono) continue;
         const mix = (t) => t[a] * w00 + t[c] * w10 + t[d] * w01 + t[e] * w11;
         const R = rgba[i] * k / mix(tint[0]), G = rgba[i + 1] * k / mix(tint[1]), B = rgba[i + 2] * k / mix(tint[2]);
@@ -511,7 +515,13 @@
           if (n[m] < GROW || keep[m] === 4 || (col && col[m] > CG)) { keep[m] = 1; q[len++] = m; }
         }
       }
-      if (len < tiny) for (let p = 0; p < len; p++) keep[q[p]] = 3; // 먼지 점
+      let drop = len < tiny; // 먼지 점
+      if (!drop) { // 왼쪽·오른쪽 끝에 걸친 조각(책상·스프링·종이 모서리 그림자)은 문서가 아니다. 길게 이어진 것(표·테두리)과 위아래에 걸친 것(잘린 로고 등)은 남긴다
+        let ax = w, bx = 0, ay = h, by = 0;
+        for (let p = 0; p < len; p++) { const x = q[p] % w, y = (q[p] / w) | 0; if (x < ax) ax = x; if (x > bx) bx = x; if (y < ay) ay = y; if (y > by) by = y; }
+        drop = (ax < 3 || bx > w - 4) && Math.min((bx - ax) / w, (by - ay) / h) < 0.06 && Math.max((bx - ax) / w, (by - ay) / h) < 0.15;
+      }
+      if (drop) for (let p = 0; p < len; p++) keep[q[p]] = 3;
     }
     // 획 둘레 R px 의 번진 가장자리
     const R = Math.max(1, Math.round(w / 1000));
@@ -526,7 +536,85 @@
       if (mono) { const t = Math.max(0, Math.min(1, (n[j] - 102) / 107)); out[i] = out[i + 1] = out[i + 2] = 255 * t * t * (3 - 2 * t); continue; } // 0.40 이하 검정, 0.82 이상 흰색
       if (n[j] > 217 && col[j] <= CG) { const t = Math.min(1, (n[j] - 217) / (EDGE - 217)); out[i] += (255 - out[i]) * t; out[i + 1] += (255 - out[i + 1]) * t; out[i + 2] += (255 - out[i + 2]) * t; }
     }
+    // 연한 인쇄 점선·밑줄: 진하기로는 뒷면 비침과 갈리지 않으므로 '길게 곧은 줄'이라는 모양으로 찾아 되살린다
+    for (const vert of [false, true]) for (const ln of ruleLines(n, w, h, vert)) {
+      const lo = ln.dark, hi = Math.max(lo + 12, 238);
+      if (lo < 130) continue; // 이미 진해 그대로 남은 줄
+      const T = Math.max(1, Math.round(w / 1000)), len = vert ? h : w, wid = vert ? w : h;
+      for (let k = 0; k + 1 < ln.pts.length; k++) {
+        const [a0, c0] = ln.pts[k], [a1, c1] = ln.pts[k + 1];
+        for (let a = Math.max(0, a0); a < Math.min(len, a1); a++) {
+          const c = Math.round(c0 + (c1 - c0) * (a - a0) / (a1 - a0));
+          for (let d = -T; d <= T; d++) {
+            const cc = c + d; if (cc < 0 || cc >= wid) continue;
+            const j = vert ? a * w + cc : cc * w + a, t = Math.min(1, (hi - n[j]) / (hi - lo));
+            if (t <= 0) continue;
+            const v2 = 255 - 165 * t, i = j * 4;
+            if (v2 < out[i] && (mono || col[j] <= CG)) out[i] = out[i + 1] = out[i + 2] = v2;
+          }
+        }
+      }
+    }
     return out;
+  }
+
+  /**
+   * 길게 곧은 가로줄(vert: 세로줄) 찾기 — 점선이나 아주 연한 줄도 잡는다. n: 종이를 255 로 본 밝기.
+   * 줄 방향으로 폭의 1/15 만큼 평균 내면 점선은 옅은 골로 남고 글씨는 흩어진다. 그 골을 이어 길이의 절반 이상
+   * 곧게(2차 곡선에서 평균 2.5px 이내) 이어지고 골이 종이보다 5% 이상 어두운 것만 줄로 본다(실측: 점선 7~45%, 비침은 대개 5% 이하).
+   * 반환: [{ pts: [[줄 방향 위치, 수직 위치]…], dark: 점의 어두운 정도 }]
+   */
+  function ruleLines(n, w, h, vert) {
+    const L = vert ? h : w, W = vert ? w : h, at = vert ? (a, c) => a * w + c : (a, c) => c * w + a;
+    const step = Math.max(4, Math.round(w / 180)), win = Math.round(w / 15), off = Math.max(4, Math.round(w / 370)), cols = Math.floor((L - win) / step);
+    if (cols < 8) return [];
+    const A = new Float32Array(cols * W), pre = new Float64Array(L + 1);
+    for (let c = 0; c < W; c++) {
+      for (let a = 0; a < L; a++) pre[a + 1] = pre[a] + Math.max(100, n[at(a, c)]); // 진한 글씨 한 획이 평균을 끌어내리지 않게
+      for (let k = 0; k < cols; k++) A[c * cols + k] = (pre[k * step + win] - pre[k * step]) / win;
+    }
+    const D = new Float32Array(cols * W);
+    for (let c = off; c < W - off; c++) for (let k = 0; k < cols; k++) D[c * cols + k] = (Math.min(A[(c - off) * cols + k], A[(c + off) * cols + k])) - A[c * cols + k];
+    const LOW = 5, OK = 12.5, half = off >> 1, used = new Uint8Array(cols * W), lines = [];
+    const peak = (c, k) => { const v = D[c * cols + k]; if (v < LOW) return false; for (let d = 1; d <= half; d++) if ((c >= d && D[(c - d) * cols + k] > v) || (c + d < W && D[(c + d) * cols + k] >= v)) return false; return true; };
+    const need = Math.round(L / 2 / step), maxGap = Math.round(w / 12 / step);
+    for (let k0 = 0; k0 < cols - need; k0++) for (let c0 = off; c0 < W - off; c0++) {
+      if (used[c0 * cols + k0] || !peak(c0, k0)) continue;
+      const tr = [[k0, c0]]; let c = c0, gap = 0;
+      used[c0 * cols + k0] = 1;
+      for (let k = k0 + 1; k < cols && gap <= maxGap; k++) {
+        let best = -1, bv = 0;
+        const R = 1 + (gap > 3 ? 1 : 0);
+        for (let d = -R; d <= R; d++) { const cc = c + d; if (cc < off || cc >= W - off || !peak(cc, k)) continue; const v = D[cc * cols + k]; if (v > bv) { bv = v; best = cc; } }
+        if (best < 0) { gap++; continue; }
+        gap = 0; c = best; used[c * cols + k] = 1; tr.push([k, c]);
+      }
+      if (tr.length < need * 0.7 || tr[tr.length - 1][0] - k0 < need) continue;
+      const ds = tr.map(([k, y]) => D[y * cols + k]).sort((a, b) => a - b);
+      if (ds[ds.length >> 1] < OK) continue;
+      // 곧은가: 2차 곡선 맞춤에서 벗어난 정도
+      const q = fitQuad(tr.map(([k, y]) => [(k - k0) / cols, y]));
+      let e = 0; for (const [k, y] of tr) { const x = (k - k0) / cols; e += (q[0] + q[1] * x + q[2] * x * x - y) ** 2; }
+      if (Math.sqrt(e / tr.length) > 2.5 * Math.max(1, w / 3000)) continue;
+      const pts = tr.map(([k, y]) => [k * step + (win >> 1), y]);
+      // 창 절반만큼 잘린 양 끝을 이어 붙인다(그 자리에 실제로 어두운 점이 있을 때만 칠해진다)
+      const [p0, p1] = [pts[0], pts[pts.length - 1]], slope = (p1[1] - p0[1]) / Math.max(1, p1[0] - p0[0]);
+      pts.unshift([Math.max(0, p0[0] - (win >> 1)), p0[1] - slope * Math.min(p0[0], win >> 1)]);
+      pts.push([Math.min(L, p1[0] + (win >> 1)), p1[1] + slope * (win >> 1)]);
+      const T = Math.max(1, Math.round(w / 1000)), dk = [];
+      for (const [a, y] of pts) for (let x = a; x < Math.min(L, a + step); x += 1) { let m = 255; for (let d = -T; d <= T; d++) { const cc = Math.round(y) + d; if (cc >= 0 && cc < W) m = Math.min(m, n[at(x, cc)]); } dk.push(m); }
+      dk.sort((a, b) => a - b);
+      lines.push({ pts, dark: dk[Math.floor(dk.length * 0.35)] });
+    }
+    return lines;
+  }
+  /** 점들 [x, y] 에 y = a + bx + cx² 최소제곱 맞춤 */
+  function fitQuad(p) {
+    const S = [0, 0, 0, 0, 0], T = [0, 0, 0];
+    for (const [x, y] of p) { let v = 1; for (let i = 0; i < 5; i++) { S[i] += v; if (i < 3) T[i] += v * y; v *= x; } }
+    const M = [[S[0], S[1], S[2], T[0]], [S[1], S[2], S[3], T[1]], [S[2], S[3], S[4], T[2]]];
+    for (let i = 0; i < 3; i++) { M[i][i] += 1e-9; for (let r = 0; r < 3; r++) if (r !== i) { const f = M[r][i] / M[i][i]; for (let c = i; c < 4; c++) M[r][c] -= f * M[i][c]; } }
+    return [M[0][3] / M[0][0], M[1][3] / M[1][1], M[2][3] / M[2][2]];
   }
 
   /**
@@ -1132,5 +1220,5 @@
     return filled;
   }
 
-  return { eraseBox, exifF35, trueAspect, detectQuad, detectFrame, findPage, outSize, warp, flatten, polyArea, measureCurl, dispGrid, findCameraMark, eraseMark };
+  return { ruleLines, eraseBox, exifF35, trueAspect, detectQuad, detectFrame, findPage, outSize, warp, flatten, polyArea, measureCurl, dispGrid, findCameraMark, eraseMark };
 });

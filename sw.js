@@ -1,5 +1,5 @@
 /* 오프라인 캐시용 서비스 워커 (tools/gen_sw.py 가 생성 — 직접 고치지 말 것) */
-const VERSION = '70ebd01e6c72';
+const VERSION = 'da0ea1d25269';
 const CACHE = 'pdf-tool-' + VERSION;
 const ASSETS = [["./","94c9c591f6bb04ca"],
 [".nojekyll","e3b0c44298fc1c14"],
@@ -12,7 +12,7 @@ const ASSETS = [["./","94c9c591f6bb04ca"],
 ["ocrlayer.js","af50f3f823e1cb69"],
 ["pdfcore.js","7ddc49b5301bd6fb"],
 ["preprocess.js","2f651c8d5e0cf68c"],
-["scan.js","a7e86950b3c68ef2"],
+["scan.js","41d64da6dd1dc492"],
 ["scanjob.js","11ed9342af86c659"],
 ["icons/icon-192-maskable.png","65e855f10da21df1"],
 ["icons/icon-192.png","922145854fdc543c"],

@@ -55,8 +55,9 @@
     if (unmark) { await tick('워터마크 찾는 중'); eraseCameraMark(src, sw, sh, it.name, notes); }
     if (!warp && it.quadSrc !== 'full' && (straighten || mode !== 'flat')) notes.push(`${it.name}: 종이 밖 배경까지 함께 보정되어 종이 둘레가 얼룩지거나 모양이 어색할 수 있습니다. [틀어진 것 바로잡기]도 함께 체크하면 종이만 남아 깨끗합니다`);
     if (warp && it.quadSrc === 'full') notes.push(`${it.name}: 종이 모서리를 찾지 못해 틀어진 것을 바로잡지 못했습니다. 사진 목록의 [모서리 맞추기]로 네 모서리를 맞춘 뒤 다시 눌러 주세요`);
+    if (warp && it.quadSrc === 'frame' && it.cut) notes.push(`${it.name}: 종이 밖(책상·스프링 등)까지 찍혀, 인쇄된 사각틀 둘레의 여백만 남기고 잘랐습니다. 더 남기려면 [모서리 맞추기]로 넓혀 주세요`);
     const q = scaleQuad(warp ? it.quad : fullQuad(it.w, it.h), sw / it.w);
-    const f35 = S().exifF35(new Uint8Array(await it.blob.slice(0, 400000).arrayBuffer()));
+    const f35 = it.f35 || S().exifF35(new Uint8Array(await it.blob.slice(0, 400000).arrayBuffer()));
     const sz = S().outSize(q, warp && it.quadSrc !== 'full' ? { w: sw, h: sh, f35 } : null);
     if (sz.w * sz.h > MAX_SCAN_PIXELS) { const z = Math.sqrt(MAX_SCAN_PIXELS / (sz.w * sz.h)); sz.w = Math.floor(sz.w * z); sz.h = Math.floor(sz.h * z); }
     // 휜 종이 펴기: 축소본(긴 변 1600px)으로 원근 보정해 긴 직선의 휨을 재고, 원본 해상도로 펼 때 한 번에 반영
@@ -79,7 +80,7 @@
     let warped = S().warp(src, sw, sh, q, sz.w, sz.h, disp);
     src = null; // 다 쓴 원본 화소를 놓아 준다
     await tick(mode === 'flat' ? '색은 그대로 두는 중' : '그림자 지우는 중');
-    const flat = mode === 'flat' ? new Uint8ClampedArray(warped.buffer || warped) : S().flatten(warped, sz.w, sz.h, mode, clean); // flat: 펴기만, 색은 그대로
+    const flat = mode === 'flat' ? new Uint8ClampedArray(warped.buffer || warped) : S().flatten(warped, sz.w, sz.h, mode, clean, warp && it.quadSrc === 'frame' ? it.inset : null); // flat: 펴기만, 색은 그대로
     const oc = canvas(sz.w, sz.h);
     oc.getContext('2d').putImageData(new ImageData(flat, sz.w, sz.h), 0, 0);
     warped = null;

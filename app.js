@@ -406,7 +406,7 @@ async function addPhotos(files, shot = false) {
       let bmp;
       try { bmp = await decodeImage(bytes, f.type); }
       catch { errs.push(`${f.name}: 이 기기에서 열 수 없는 형식입니다(예: HEIC). 카메라 설정에서 JPG로 저장하거나 JPG로 바꿔 주세요.`); continue; }
-      const it = { shot, name: f.name, bytes, type: f.type, w: bmp.width, h: bmp.height,
+      const it = { shot, f35: f.f35 || 0, name: f.name, bytes, type: f.type, w: bmp.width, h: bmp.height,
         prev: canvasFromBitmap(bmp, 1400), thumb: canvasFromBitmap(bmp, 128) };
       bmp.close();
       const pd = it.prev.getContext('2d').getImageData(0, 0, it.prev.width, it.prev.height);
@@ -416,6 +416,7 @@ async function addPhotos(files, shot = false) {
       it.autoSrc = det.by === 'frame' ? 'frame' : 'auto';
       it.quad = it.auto || fullQuad(it.w, it.h);
       it.quadSrc = det.found ? it.autoSrc : 'full';
+      it.inset = det.inset || null; it.cut = !!det.cut; // 사각틀 기준일 때: 편 그림에서 틀이 놓이는 자리, 바깥을 잘랐는지
       photoItems.push(it);
       await nextFrame();
     }
@@ -678,7 +679,7 @@ function scanInWorker(job) {
 }
 async function scanJob(it, fix, notes, kind = 'png', only = false) {
   const job = { only, kind, fix, label: $('#busySub').textContent.replace(/ 사진 보정 중$/, '') + ' · ',
-    it: { name: it.name, blob: new Blob([it.bytes], { type: it.type || 'image/jpeg' }), w: it.w, h: it.h, quad: it.quad, quadSrc: it.quadSrc, boxes: it.boxes, keepInk: it.keepInk } };
+    it: { name: it.name, blob: new Blob([it.bytes], { type: it.type || 'image/jpeg' }), w: it.w, h: it.h, quad: it.quad, quadSrc: it.quadSrc, inset: it.inset, cut: it.cut, f35: it.f35, boxes: it.boxes, keepInk: it.keepInk } };
   let r;
   if (typeof Worker === 'function' && typeof OffscreenCanvas === 'function') {
     try { r = await scanInWorker(job); } catch (e) { console.warn('작업자 실패, 화면 쪽에서 다시 계산', e); }

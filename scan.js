@@ -167,18 +167,32 @@
     return plausible(q, w, h, 1.01) ? q : null;
   }
 
-  /** 테두리 사각형을 같은 원근으로 바깥쪽으로 넓힌다: 변마다 사진 안에 남는 데까지, 많아야 max 비율 */
-  function growQuad(q, w, h, max) {
+  /** 테두리 사각형을 같은 원근으로 바깥쪽으로 넓힌다: 변마다 사진 안에 남는 데까지, 많아야 caps[왼, 위, 오른, 아래] 비율 */
+  function growQuad(q, w, h, caps) {
     const H = homography(1, 1, q);
     const at = (u, v) => { const d = H.g * u + H.h * v + 1; return { x: (H.a * u + H.b * v + H.c) / d, y: (H.d * u + H.e * v + H.f) / d }; };
     const inside = (p) => p.x >= 0 && p.y >= 0 && p.x <= w && p.y <= h;
     let e = [0, 0, 0, 0]; // 왼, 위, 오른, 아래
     const quad = (z) => [at(-z[0], -z[1]), at(1 + z[2], -z[1]), at(1 + z[2], 1 + z[3]), at(-z[0], 1 + z[3])];
     for (let step = 0; step < 200; step++) for (let k = 0; k < 4; k++) {
-      const z = e.slice(); z[k] += max / 200;
+      const z = e.slice(); z[k] += caps[k] / 200;
       if (quad(z).every(inside)) e = z;
     }
-    return quad(e);
+    return { quad: quad(e), e };
+  }
+
+  /**
+   * 사각틀이 쪽 전체를 두른 서식(답안지 등)인데 여백보다 훨씬 바깥까지 찍혀 책상·스프링·옆 쪽이 들어온 사진인지 본다.
+   * 여백 한도(caps) 바깥 띠에서 종이보다 뚜렷이 어두운 자리가 넓으면(한 변이라도 15% 넘게) 그렇다고 본다. 글씨만 있는 띠는 이보다 훨씬 성기다.
+   */
+  function cluttered(rgba, w, h, q, caps, e) {
+    const { g, sw, sh, s } = downGray(rgba, w, h, 700), H = homography(1, 1, q);
+    const px = (u, v) => { const d = H.g * u + H.h * v + 1, x = ((H.a * u + H.b * v + H.c) / d * s) | 0, y = ((H.d * u + H.e * v + H.f) / d * s) | 0; return x < 0 || y < 0 || x >= sw || y >= sh ? -1 : g[y * sw + x]; };
+    const inn = []; for (let a = 0.03; a < 1; a += 0.02) for (let b = 0.03; b < 1; b += 0.02) { const v = px(a, b); if (v >= 0) inn.push(v); }
+    inn.sort((a, b) => a - b); const paper = inn[Math.floor(inn.length * 0.6)] || 255;
+    const X0 = -e[0], X1 = 1 + e[2], Y0 = -e[1], Y1 = 1 + e[3];
+    const band = (x0, x1, y0, y1) => { let n = 0, dark = 0; if (x1 - x0 < 0.02 || y1 - y0 < 0.02) return 0; for (let i = 0; i < 90; i++) for (let j = 0; j < 90; j++) { const v = px(x0 + (x1 - x0) * (i + 0.5) / 90, y0 + (y1 - y0) * (j + 0.5) / 90); if (v < 0) continue; n++; if (v < paper * 0.72) dark++; } return n < 800 ? 0 : dark / n; };
+    return Math.max(band(X0, -caps[0], Y0, Y1), band(1 + caps[2], X1, Y0, Y1), band(X0, X1, Y0, -caps[1]), band(X0, X1, 1 + caps[3], Y1)) > 0.15;
   }
 
   /** 사각형 q 의 네 변이 정말 종이 끝인지: 변 바로 안쪽이 바깥쪽보다 뚜렷이 밝은 자리의 비율로 본다(사진 끝에 닿은 자리는 세지 않음) */
@@ -214,7 +228,16 @@
       if (realEdges(g, sw, sh, det.quad.map((p) => ({ x: p.x * s, y: p.y * s })))) return { ...det, by: 'paper' };
     }
     const f = detectFrame(rgba, w, h);
-    if (f) return { quad: growQuad(f, w, h, 0.6), found: true, by: 'frame' };
+    if (f) {
+      let r = growQuad(f, w, h, [0.6, 0.6, 0.6, 0.6]);
+      const len = (a, b) => Math.hypot(f[a].x - f[b].x, f[a].y - f[b].y), fw = (len(0, 1) + len(3, 2)) / 2, fh = (len(0, 3) + len(1, 2)) / 2, as = fh / fw;
+      if (as > 1.15 && as < 1.75) { // 쪽 전체를 두른 세로 사각틀: 바깥에 다른 것이 찍혔으면 보통 여백만 남긴다(폭 기준 좌우 9.5%, 위 13%, 아래 10%)
+        const caps = [0.095, 0.13 / as, 0.095, 0.1 / as];
+        if (cluttered(rgba, w, h, f, caps, r.e)) r = { ...growQuad(f, w, h, caps), cut: true };
+      }
+      const [l, t, rr, b] = r.e, W = 1 + l + rr, Hh = 1 + t + b;
+      return { quad: r.quad, found: true, by: 'frame', cut: !!r.cut, inset: [l / W, t / Hh, 1 - rr / W, 1 - b / Hh, r.cut ? 1 : 0] }; // inset: 편 그림에서 사각틀이 놓이는 자리(비율)
+    }
     return det.found ? { ...det, by: 'paper' } : { ...det, by: null };
   }
 
@@ -352,7 +375,7 @@
    * 각 점을 배경 밝기로 나눠 종이를 흰색(255)으로 만든다. 글씨의 상대적 진하기는 유지된다.
    * mode: 'color'(색 유지) | 'gray'(회색조) | 'bw'(흑백, 조명 보정 이진화)
    */
-  function flatten(rgba, w, h, mode = 'color', clean = false) {
+  function flatten(rgba, w, h, mode = 'color', clean = false, inset = null) {
     const f = Math.max(1, Math.round(Math.max(w, h) / 400)); // 축소 배율
     const bw = Math.ceil(w / f), bh = Math.ceil(h / f);
     const small = new Float32Array(bw * bh);
@@ -414,7 +437,7 @@
       bg = o;
     }
     const gray = mode !== 'color';
-    if (clean && mode !== 'gray') return cleanInk(rgba, w, h, bg, f, bw, bh, r, gray);
+    if (clean && mode !== 'gray') return cleanInk(rgba, w, h, bg, f, bw, bh, r, gray, inset);
     const out = new Uint8ClampedArray(w * h * 4);
     const tint = gray ? null : paperTint(rgba, w, h, bg, f, bw, bh, r * 2);
     for (let y = 0; y < h; y++) {
@@ -461,6 +484,24 @@
    *  3) 넓게 고른 회색(회색 칠·사진)은 비침이 아니므로 남긴다
    * bw: true 면 흑백(가장자리는 부드럽게), 아니면 색을 살린다. 연필처럼 흐린 글씨는 지워질 수 있어 고르는 항목으로 둔다.
    */
+  /** 사각틀 바깥 여백에 세로로 고르게 늘어선 조각(공책 스프링과 그 구멍)을 찾아 그 줄과 더 바깥의 조각들을 돌려준다 */
+  function ringRow(side, w, h, inset) {
+    const out = [];
+    for (const left of [true, false]) {
+      const edge = (left ? inset[0] - 0.008 : inset[2] + 0.008) * w, l = [];
+      for (const c of side) {
+        let ax = 1e9, bx = 0, sy = 0; for (const j of c) { const x = j % w; if (x < ax) ax = x; if (x > bx) bx = x; sy += (j / w) | 0; }
+        if (left ? bx < edge : ax > edge) l.push({ c, y: sy / c.length, near: left ? bx : ax });
+      }
+      const big = l.filter((o) => o.c.length >= w / 100), ys = big.map((o) => o.y).sort((a, b) => a - b), rows = []; for (const y of ys) if (!rows.length || y - rows[rows.length - 1] > h * 0.012) rows.push(y);
+      if (rows.length < 10 || rows[rows.length - 1] - rows[0] < h * 0.5) continue;
+      const gaps = rows.slice(1).map((y, i) => y - rows[i]), m = gaps.slice().sort((a, b) => a - b)[gaps.length >> 1];
+      if (m > h * 0.06 || gaps.filter((v) => Math.abs(v - m) < m * 0.25).length < gaps.length * 0.6) continue; // 간격이 고르지 않으면 글씨일 수 있다
+      const near = big.map((o) => o.near).sort((a, b) => (left ? a - b : b - a)), lim = near[Math.floor(near.length * 0.95)] + (left ? 1 : -1) * w * 0.008;
+      for (const o of l) if (left ? o.near <= lim : o.near >= lim) out.push(o.c);
+    }
+    return out;
+  }
   function punchHoles(side, w, h, col, CG) {
     // 여백의 조각 가운데 펀치 구멍(둥근 그림자 호 또는 뚫려 보이는 어두운 원)을 찾는다.
     // 반지름이 비슷한 것이 세로로 둘 이상 나란할 때만 인정한다. 채점 동그라미(닫힌 고리)·괄호 번호·색 글씨는 구멍이 아니다
@@ -489,7 +530,7 @@
     }
     return c.filter((a) => c.some((b) => b !== a && (a.sure || b.sure) && Math.abs(a.x - b.x) < w * 0.012 && Math.abs(a.r - b.r) < Math.max(a.r, b.r) * 0.3 && Math.abs(a.y - b.y) > h * 0.08));
   }
-  function cleanInk(rgba, w, h, bg, f, bw, bh, r, mono) {
+  function cleanInk(rgba, w, h, bg, f, bw, bh, r, mono, inset) {
     const N = w * h, INK = 158, GROW = 189, EDGE = 235; // 0.62, 0.74, 0.92 × 255
     const out = new Uint8ClampedArray(N * 4), n = new Uint8Array(N), col = mono ? null : new Uint8Array(N);
     const tint = mono ? null : paperTint(rgba, w, h, bg, f, bw, bh, r * 2);
@@ -553,6 +594,8 @@
       }
       if (drop) for (let p = 0; p < len; p++) keep[q[p]] = 3;
     }
+    if (inset && inset[4]) for (const c of side) if (c.every((j) => j % w < w * 0.025) || c.every((j) => j % w > w * 0.975)) for (const j of c) keep[j] = 3; // 바깥을 잘라 낸 사진: 맨 끝에 남은 스프링 부스러기
+    if (inset) for (const c of ringRow(side, w, h, inset)) for (const j of c) keep[j] = 3;
     const holes = punchHoles(side, w, h, col, CG);
     for (const c of side) for (const o of holes) if (c.every((j) => (j % w - o.x) ** 2 + (((j / w) | 0) - o.y) ** 2 < (o.r * 1.35) ** 2)) { for (const j of c) keep[j] = 3; break; }
     // 획 둘레 R px 의 번진 가장자리
@@ -570,7 +613,7 @@
     }
     // 연한 인쇄 점선·밑줄: 진하기로는 뒷면 비침과 갈리지 않으므로 '길게 곧은 줄'이라는 모양으로 찾아 되살린다
     for (const vert of [false, true]) for (const ln of ruleLines(n, w, h, vert)) {
-      if (ln.dark < 130) continue; // 이미 진해 그대로 남은 줄
+      const amp = ln.dark < 130 ? 235 : 165; // 진한 점선은 남은 점과 같은 진하기로: 군데군데 조금 연해서 빠진 점만 채워진다
       const T = Math.max(1, Math.round(w / 1000)), len = vert ? h : w, wid = vert ? w : h;
       for (let k = 0; k + 1 < ln.pts.length; k++) {
         const [a0, c0] = ln.pts[k], [a1, c1] = ln.pts[k + 1], lo = Math.min(236, Math.max(ln.dark, (ln.seg[k] + ln.seg[k + 1]) / 2)), hi = Math.min(250, Math.max(lo + 12, 238));
@@ -579,10 +622,11 @@
           for (let d = -T; d <= T; d++) {
             const cc = c + d; if (cc < 0 || cc >= wid) continue;
             const j = vert ? a * w + cc : cc * w + a;
+            if (inset) { const x = j % w, y = (j / w) | 0; if (x < inset[0] * w - 9 || x > inset[2] * w + 9 || y < inset[1] * h - 9 || y > inset[3] * h + 9) continue; } // 칸선은 사각틀 안에만 있다
             if (holes.length && holes.some((o) => (j % w - o.x) ** 2 + (((j / w) | 0) - o.y) ** 2 < (o.r * 1.35) ** 2)) continue;
             const t = Math.min(1, (hi - n[j]) / (hi - lo));
             if (t <= 0) continue;
-            const v2 = 255 - 165 * t, i = j * 4;
+            const v2 = 255 - amp * t, i = j * 4;
             if (v2 < out[i] && (mono || col[j] <= CG)) out[i] = out[i + 1] = out[i + 2] = v2;
           }
         }

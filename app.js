@@ -380,8 +380,23 @@ function renderPhotos() {
   if (photoItems.length && !$('#photoName').value) $('#photoName').placeholder = photoNameHint();
 }
 
-$('#photoFiles').addEventListener('change', async (ev) => {
-  const files = [...ev.target.files]; ev.target.value = '';
+$('#photoFiles').addEventListener('change', (ev) => { const files = [...ev.target.files]; ev.target.value = ''; return addPhotos(files); });
+/** 앱 안에서 바로 찍기. 찍은 원본은 갤러리에 저장하지 않으므로 지울 원본도 생기지 않는다 */
+function openCam() {
+  window.DocCam.open({ onShots: async (files, go) => { await addPhotos(files, true); if (go && photoItems.length) $('#photoRun').click(); } });
+}
+if (window.DocCam.canUse()) { $('#camOpen').hidden = false; $('#camOpen').onclick = openCam; }
+/** 찍은 사진의 결과에 붙이는 단추: 다시 찍기(방금 찍은 것만 버림), 원본도 저장 */
+function shotActions() {
+  const its = photoItems.filter((it) => it.shot); if (!its.length) return;
+  const add = (t, fn) => { const b = document.createElement('button'); b.className = 'btn'; b.textContent = t; b.onclick = () => fn(b); $('#resultActions').appendChild(b); };
+  if (its.length === 1) add('다시 찍기', () => {
+    const it = its[0]; photoItems.splice(photoItems.indexOf(it), 1); it.prev.width = it.thumb.width = 0; renderPhotos(); clearResult(); openCam();
+  });
+  add('찍은 원본도 저장', async (b) => { b.disabled = true; let ok = true; for (const it of its) ok = (await download(it.name, it.bytes, it.type)) && ok; b.disabled = false; if (ok) b.textContent = '원본 저장됨 ✓'; });
+}
+const nextShot = (its) => (its.some((it) => it.shot) ? [['다음 장 찍기', openCam]] : []);
+async function addPhotos(files, shot = false) {
   await run('사진 읽는 중…', async () => {
     const errs = [];
     for (let k = 0; k < files.length; k++) {
@@ -391,7 +406,7 @@ $('#photoFiles').addEventListener('change', async (ev) => {
       let bmp;
       try { bmp = await decodeImage(bytes, f.type); }
       catch { errs.push(`${f.name}: 이 기기에서 열 수 없는 형식입니다(예: HEIC). 카메라 설정에서 JPG로 저장하거나 JPG로 바꿔 주세요.`); continue; }
-      const it = { name: f.name, bytes, type: f.type, w: bmp.width, h: bmp.height,
+      const it = { shot, name: f.name, bytes, type: f.type, w: bmp.width, h: bmp.height,
         prev: canvasFromBitmap(bmp, 1400), thumb: canvasFromBitmap(bmp, 128) };
       bmp.close();
       const pd = it.prev.getContext('2d').getImageData(0, 0, it.prev.width, it.prev.height);
@@ -407,7 +422,7 @@ $('#photoFiles').addEventListener('change', async (ev) => {
     renderPhotos();
     if (errs.length) alert(errs.join('\n\n'));
   });
-});
+}
 
 /** 모서리 편집기: 손가락으로 네 점을 끈다. 끄는 동안 손가락 아래를 3배 확대해 보여 준다. */
 function editQuad(it) {
@@ -699,7 +714,7 @@ function photoFix() {
   const warp = $('#photoWarp').checked, curl = $('#photoCurl').checked, white = $('#photoWhite').checked, unmark = $('#photoMark').checked;
   const mode = white ? document.querySelector('input[name=pcolor]:checked').value : (warp || curl ? 'flat' : 'none');
   const clean = white && mode !== 'gray' && $('#photoClean').checked;
-  const how = [warp && '틀어진 것 바로잡기', curl && '휜 종이 펴기', white && '그림자 제거' + { bw: '(흑백)', gray: '(회색조)', color: '' }[mode], clean && '뒷면 비침 지우기', unmark && '워터마크 지우기'].filter(Boolean).join(' + ');
+  const how = [warp && '틀어진 것 바로잡기', curl && '휜 종이 펴기', white && '그림자 제거' + { bw: '(흑백)', gray: '(회색조)', color: '' }[mode], clean && '뒷면 비침·얼룩·펀치 구멍 지우기', unmark && '워터마크 지우기'].filter(Boolean).join(' + ');
   return { warp, curl, unmark, mode, clean, how };
 }
 let autoFix = false; // 사진으로 저장을 골라 앱이 펴기를 켜 둔 상태(PDF 로 돌아가면 되돌린다)
@@ -723,7 +738,7 @@ if (!APP) { $('#webTag').hidden = $('#webNote').hidden = false; }
 
 /** 보정한 사진을 저장한 뒤 그 원본을 휴지통으로 보낸다(앱에서만). 안드로이드가 확인 창을 한 번 띄운다 — 앱이 없앨 수 없는 창이다 */
 async function trashOriginals(saved) {
-  const its = [...new Set(saved.map((f) => f.src))].filter((it) => it && !it.trashed), n = its.length;
+  const its = [...new Set(saved.map((f) => f.src))].filter((it) => it && !it.trashed && !it.shot), n = its.length;
   if (!APP || !n) return toast('원본은 이미 휴지통으로 보냈습니다.');
   try {
     const j = await appCall('trash', JSON.stringify(its.map((it) => ({ name: it.name, size: it.bytes.length }))));
@@ -754,10 +769,11 @@ async function photosToPhotos(fix) {
       used.add(name);
       files.push({ name, bytes, type, src: it });
     }
-    files.noZip = true; files.canTrash = APP; files.onSaved = () => photoReset(files);
+    files.noZip = true; files.canTrash = APP && photoItems.some((it) => !it.shot); files.onSaved = () => photoReset(files, nextShot(photoItems));
     const extra = foldNotes(notes);
     showResult(files, files.length ? `사진 보정 완료: ${files.length}장 (${fix.how || '지정한 곳 지우기'})`
       : '고칠 것을 찾지 못해 새 사진을 만들지 않았습니다. [보정]에서 "틀어진 것 바로잡기"를 체크하면 종이를 반듯하게 폅니다.', extra);
+    shotActions();
   }, true);
 }
 
@@ -805,11 +821,12 @@ $('#photoRun').addEventListener('click', async () => {
     made = { name, bytes: r.bytes };
     if (!goOcr) {
       const extra = foldNotes(notes), out = [made];
-      out.onSaved = () => photoReset(out, [['이 PDF로 글자 인식', () => startOcrWith(made.name, made.bytes)]]);
+      out.onSaved = () => photoReset(out, [['이 PDF로 글자 인식', () => startOcrWith(made.name, made.bytes)], ...nextShot(photoItems)]);
       showResult(out, `PDF 만들기 완료: ${r.pages}쪽 (${mode === 'none' ? '원본 그대로' : fix.how})`, extra);
       const b = document.createElement('button'); b.className = 'btn'; b.textContent = '이 PDF로 글자 인식';
       b.onclick = () => startOcrWith(made.name, made.bytes);
       $('#resultActions').appendChild(b);
+      shotActions();
     }
   }, true);
   if (goOcr && made) await startOcrWith(made.name, made.bytes);

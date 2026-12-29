@@ -363,7 +363,7 @@ function renderPhotos() {
   const ol = $('#photoList'); ol.innerHTML = '';
   photoItems.forEach((it, i) => {
     const li = document.createElement('li');
-    const src = { auto: '자동으로 찾음', frame: '인쇄 테두리 기준', full: '사진 전체', manual: '직접 맞춤' }[it.quadSrc];
+    const src = { auto: '자동으로 찾음', frame: '인쇄 테두리 기준', full: '사진 전체', view: '화면에 보인 범위', manual: '직접 맞춤' }[it.quadSrc];
     li.innerHTML = `<div class="thumbrow"><span class="tc"></span><div><div class="name">${i + 1}. ${esc(it.name)}</div>
       <div class="meta">${it.w}×${it.h}px · ${fmtSize(it.bytes.length)} · 모서리: ${src}${it.note ? ' · ' + esc(it.note) : ''}</div></div></div>
       <div class="ctrl"><button class="btn grow">모서리 맞추기</button><button class="btn grow">지울 곳 지정${it.boxes && it.boxes.length ? ` (${it.boxes.length})` : ''}</button>
@@ -409,13 +409,20 @@ async function addPhotos(files, shot = false) {
       const it = { shot, note: f.note || '', f35: f.f35 || 0, name: f.name, bytes, type: f.type, w: bmp.width, h: bmp.height,
         prev: canvasFromBitmap(bmp, 1400), thumb: canvasFromBitmap(bmp, 128) };
       bmp.close();
-      const pd = it.prev.getContext('2d').getImageData(0, 0, it.prev.width, it.prev.height);
-      const det = window.Scan.findPage(pd.data, it.prev.width, it.prev.height);
-      const k2 = it.w / it.prev.width;
-      it.auto = det.found ? scaleQuad(det.quad, k2) : null;
+      const k2 = it.w / it.prev.width, pw = it.prev.width, ph = it.prev.height;
+      let vr = null; // 찍을 때 화면에 보이던 범위(사진이 화면보다 넓게 찍힌 경우): 그 안에서만 종이를 찾는다
+      if (f.view) {
+        const v = window.DocCam.findView(f.view, f.view.width, f.view.height, it.prev, pw, ph), m = v.w * 0.01;
+        const x0 = Math.max(0, Math.round(v.x - m)), y0 = Math.max(0, Math.round(v.y - m)), x1 = Math.min(pw, Math.round(v.x + v.w + m)), y1 = Math.min(ph, Math.round(v.y + v.h + m));
+        if ((x1 - x0) * (y1 - y0) < 0.97 * pw * ph) vr = { x: x0, y: y0, w: x1 - x0, h: y1 - y0 };
+        f.view.width = 0; f.view = null;
+      }
+      const a = vr || { x: 0, y: 0, w: pw, h: ph }, pd = it.prev.getContext('2d').getImageData(a.x, a.y, a.w, a.h);
+      const det = window.Scan.findPage(pd.data, a.w, a.h), shift = (q) => q.map((p) => ({ x: p.x + a.x, y: p.y + a.y }));
+      it.auto = det.found ? scaleQuad(shift(det.quad), k2) : null;
       it.autoSrc = det.by === 'frame' ? 'frame' : 'auto';
-      it.quad = it.auto || fullQuad(it.w, it.h);
-      it.quadSrc = det.found ? it.autoSrc : 'full';
+      it.quad = it.auto || (vr ? scaleQuad(shift(fullQuad(vr.w, vr.h)), k2) : fullQuad(it.w, it.h));
+      it.quadSrc = det.found ? it.autoSrc : vr ? 'view' : 'full';
       it.inset = det.inset || null; it.cut = !!det.cut; // 사각틀 기준일 때: 편 그림에서 틀이 놓이는 자리, 바깥을 잘랐는지
       photoItems.push(it);
       await nextFrame();

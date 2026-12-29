@@ -1,15 +1,16 @@
 /* 문서 카메라: 앱 안에서 찍어 바로 보정으로 넘긴다.
- * - 화질: ImageCapture.takePhoto 는 크기를 주지 않으면 미리보기 크기로 찍으므로(크로미움 VideoCaptureCamera2) 카메라가 알려 주는 최대 크기를 준다.
- *   그 방식이 안 되거나 카메라가 응답하지 않으면 카메라를 가장 큰 미리보기로 다시 켜 그 장면을 그대로 뜬다(그 뒤로는 계속 이 방식).
- * - 멈춤 방지: 기기가 답하지 않을 수 있는 일에는 모두 시간 제한을 두어, 어디서 막혀도 다음 방법으로 넘어가거나 알리고 끝난다.
+ * - 찍기: 카메라를 줄 수 있는 가장 큰 화면(최대 4096×3072)으로 켜 두고, 단추를 누른 순간의 장면을 그대로 뜬다. 보이는 것과 찍히는 것이 같고 기다릴 일이 없다.
+ *   화면이 작게만 나오는 기기에서는 takePhoto(크기를 주지 않으면 미리보기 크기로 찍으므로 최대 크기를 준다)로 찍고, 화면에 보이던 범위는 보정 준비 때 맞춘다.
+ * - 파일 만들기에 canvas.toBlob 을 쓰지 않는다: 크로미움은 이것을 한가할 때 나눠 하며 휴대전화에서는 4초 + 9초까지 미룬다(canvas_async_blob_creator.cc). 카메라가 켜져 있으면 늘 바빠 그만큼 늦어진다.
  * - 소리: 이 화면은 셔터 소리를 내지 않는다. 찍힌 것은 화면이 한 번 하얗게 깜박여 알린다. */
 (() => {
   const $ = (q) => document.querySelector(q);
   const PREVIEW = { facingMode: { ideal: 'environment' }, width: { ideal: 1920 }, height: { ideal: 1440 } };
-  const BIG = { facingMode: PREVIEW.facingMode, width: { ideal: 4096 }, height: { ideal: 3072 } }; // 화면을 그대로 뜰 때
-  const root = {}; // 밖에 내놓는 것(open, canUse, 시험용 last)
+  const BIG = { facingMode: PREVIEW.facingMode, width: { ideal: 4096 }, height: { ideal: 3072 }, resizeMode: { ideal: 'none' } }; // 카메라가 가진 크기 가운데 가장 가까운 것으로 켜진다
+  const ENOUGH = 2800; // 화면의 긴 변이 이만큼이면 화면을 그대로 뜬다
+  const root = {}; // 밖에 내놓는 것(open, canUse, 사진에서 화면 범위 찾기)
   let stream = null, track = null, turn = 0, shots = [], opts = null, busy = false, torch = false, urls = [];
-  let frameOnly = false; // takePhoto 가 응답하지 않은 적이 있으면 앱을 다시 켤 때까지 화면 뜨기로 찍는다
+let noPhoto = false, slowBig = false; // takePhoto 가 응답하지 않은 적이 있음 / 큰 화면이 버벅여 작은 화면으로 켬
   const canUse = () => !!(navigator.mediaDevices && navigator.mediaDevices.getUserMedia);
   const say = (t) => { $('#camMsg').textContent = t; $('#camMsg').hidden = !t; };
   const wait = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -34,10 +35,11 @@
     stop(); const my = turn;
     $('#camShot').disabled = true; $('#camTorch').hidden = true; say('카메라를 켜는 중…');
     try {
-      if (!await openStream(frameOnly ? BIG : PREVIEW, my, 0)) return; // 권한을 묻는 동안은 기다린다
+      if (!await openStream(slowBig ? PREVIEW : BIG, my, 0)) return; // 권한을 묻는 동안은 기다린다
       const c = track.getCapabilities ? track.getCapabilities() : {};
       $('#camTorch').hidden = !c.torch; $('#camTorch').textContent = '조명 켜기';
       say(''); $('#camShot').disabled = false;
+      if (!slowBig) smooth(my);
     } catch (e) {
       if (my !== turn) return;
       stop();
@@ -45,6 +47,15 @@
         : e.name === 'NotFoundError' ? '쓸 수 있는 카메라가 없습니다.'
           : e.name === 'NotReadableError' ? '다른 앱이 카메라를 쓰고 있습니다. 그 앱을 닫고 다시 열어 주세요.' : '카메라를 켜지 못했습니다: ' + e.message);
     }
+  }
+
+  /** 큰 화면이 심하게 끊기는 기기(1.5초에 7장 미만)면 작은 화면으로 바꿔 켠다 */
+  async function smooth(my) {
+    const v = $('#camView'); if (!v.requestVideoFrameCallback || Math.max(v.videoWidth, v.videoHeight) <= 1920) return;
+    let n = 0, on = true; const tick = () => { n++; if (on) v.requestVideoFrameCallback(tick); };
+    await wait(700); v.requestVideoFrameCallback(tick); await wait(1500); on = false;
+    if (my !== turn || busy || document.hidden || n >= 7) return;
+    slowBig = true; start();
   }
 
   /* 화면에 보이던 범위만 남기기. 미리보기는 사진보다 좁게(위아래나 둘레를 잘라) 보여 주는 기기가 많아, 그대로 두면 화면보다 넓게 찍힌다.
@@ -79,68 +90,45 @@
     if (best.s < 0.75) return { x: (W - w0) / 2 * k, y: (H - w0 / as) / 2 * k, w: w0 * k, h: w0 / as * k, s: best.s };
     return { x: best.x * k, y: best.y * k, w: best.w * k, h: best.w / as * k, s: best.s };
   }
-  /** 사진을 화면에 보이던 범위로 자른다. 거의 같으면 그대로 돌려준다 */
-  async function asSeen(blob, view) {
-    const f35 = window.Scan.exifF35(new Uint8Array(await blob.slice(0, 400000).arrayBuffer()));
-    const img = await createImageBitmap(blob, { imageOrientation: 'from-image' });
-    try {
-      const r = findView(view, view.width, view.height, img, img.width, img.height), W = img.width, H = img.height;
-      const pad = r.w * 0.01, x0 = Math.max(0, Math.round(r.x - pad)), y0 = Math.max(0, Math.round(r.y - pad)), x1 = Math.min(W, Math.round(r.x + r.w + pad)), y1 = Math.min(H, Math.round(r.y + r.h + pad));
-      root.last = { photo: [W, H], view: [view.width, view.height], crop: [x0, y0, x1, y1], score: r.s };
-      if ((x1 - x0) * (y1 - y0) > W * H * 0.97) return { blob, f35 };
-      const c = document.createElement('canvas'); c.width = x1 - x0; c.height = y1 - y0; c.getContext('2d').drawImage(img, -x0, -y0);
-      const b = await new Promise((ok) => c.toBlob(ok, 'image/jpeg', 0.98)); c.width = c.height = 0;
-      return b ? { blob: b, f35: f35 ? f35 * Math.hypot(W, H) / Math.hypot(x1 - x0, y1 - y0) : 0 } : { blob, f35 };
-    } finally { img.close(); }
-  }
-
-  const grab = (cv, q) => limit(new Promise((ok) => cv.toBlob(ok, 'image/jpeg', q)), 8000, '사진 만들기');
   const frame = () => { const v = $('#camView'), c = document.createElement('canvas'); c.width = v.videoWidth; c.height = v.videoHeight; c.getContext('2d').drawImage(v, 0, 0); return c; };
-  /** 한 장 찍기 → { blob, seen(이미 화면과 같은 범위인지), note }. snap: 단추를 누른 순간의 화면 */
-  async function still(snap, my) {
-    let why = '';
-    if (!frameOnly && typeof ImageCapture === 'function') {
+  /** 캔버스를 그 자리에서 JPEG 로(toBlob 처럼 미뤄지지 않는다) */
+  const jpeg = (cv) => { const t = atob(cv.toDataURL('image/jpeg', 0.95).split(',')[1]), u = new Uint8Array(t.length); for (let i = 0; i < u.length; i++) u[i] = t.charCodeAt(i); return new Blob([u], { type: 'image/jpeg' }); };
+  /** 한 장 찍기 → { blob, view(사진이 화면보다 넓을 수 있을 때, 그 순간의 화면), note } */
+  async function still(snap) {
+    const size = `${snap.width}×${snap.height}`; let why = '';
+    if (!noPhoto && Math.max(snap.width, snap.height) < ENOUGH && typeof ImageCapture === 'function') {
+      say('찍는 중…');
       try {
         const ic = new ImageCapture(track), set = {};
-        try { const c = await limit(ic.getPhotoCapabilities(), 2000, '사진 크기 확인'); if (c.imageWidth && c.imageWidth.max > 0 && c.imageHeight.max > 0) { set.imageWidth = c.imageWidth.max; set.imageHeight = c.imageHeight.max; } } catch { /* 크기를 모르면 기본값 */ }
-        const b = await limit(ic.takePhoto(set), 7000, '사진 찍기');
-        if (b && b.size) return { blob: b, seen: false, note: '' };
+        try { const c = await limit(ic.getPhotoCapabilities(), 1500, '사진 크기 확인'); if (c.imageWidth && c.imageWidth.max > 0 && c.imageHeight.max > 0) { set.imageWidth = c.imageWidth.max; set.imageHeight = c.imageHeight.max; } } catch { /* 크기를 모르면 기본값 */ }
+        const b = await limit(ic.takePhoto(set), 4000, '사진 찍기');
+        if (b && b.size) { const z = Math.min(1, 960 / Math.max(snap.width, snap.height)), view = document.createElement('canvas'); view.width = Math.round(snap.width * z); view.height = Math.round(snap.height * z); view.getContext('2d').drawImage(snap, 0, 0, view.width, view.height); return { blob: b, view, note: `사진 촬영(화면 ${size})` }; }
         why = '빈 사진';
-      } catch (e) { why = e.message || e.name; console.warn('사진 촬영 방식 실패, 화면을 뜹니다', e); }
-      if (my !== turn) return null;
-      // 답이 없는 카메라는 화면도 굳어 있을 수 있어 껐다가 큰 미리보기로 다시 켠다
-      frameOnly = true; say('다른 방식으로 찍는 중… 그대로 들고 계세요');
-      if (stream) stream.getTracks().forEach((t) => t.stop());
-      try { if (!await openStream(BIG, my, 6000)) return null; torch = false; $('#camTorch').textContent = '조명 켜기'; await wait(900); if (my !== turn) return null; const c = frame(); if (c.width * c.height >= snap.width * snap.height) { snap.width = 0; snap = c; } }
-      catch (e) { if (my !== turn) return null; console.warn('카메라를 다시 켜지 못해 누른 순간의 화면을 씁니다', e); }
+      } catch (e) { why = e.message || e.name; console.warn('사진 촬영 방식 실패, 누른 순간의 화면을 씁니다', e); }
+      noPhoto = true;
     }
-    const size = `${snap.width}×${snap.height}`, b = await grab(snap, 0.97); snap.width = snap.height = 0;
-    if (!b) throw new Error('사진을 만들지 못했습니다');
-    return { blob: b, seen: true, note: `화면 뜨기 ${size}${why ? `(${why})` : ''}` };
+    return { blob: jpeg(snap), view: null, note: `화면 그대로${why ? `(${why})` : ''}`, redo: !!why }; // redo: 답이 없던 카메라는 화면도 굳을 수 있어 다시 켠다
   }
 
   function count() { $('#camDone').hidden = !shots.length; $('#camDone').textContent = `${shots.length}장 보정하기`; $('#camMany').disabled = shots.length > 0; }
   async function shoot() {
     if (busy || !track) return;
-    busy = true; $('#camShot').disabled = true; say('그대로 잠깐 들고 계세요…');
-    const my = turn;
+    busy = true; $('#camShot').disabled = true; 
+    const my = turn; let redo = false;
     try {
-      const snap = frame(), view = document.createElement('canvas'), z = Math.min(1, 960 / Math.max(snap.width, snap.height));
-      if (!snap.width) throw new Error('카메라 화면이 아직 나오지 않았습니다. 잠시 뒤 다시 눌러 주세요');
-      view.width = Math.round(snap.width * z); view.height = Math.round(snap.height * z); view.getContext('2d').drawImage(snap, 0, 0, view.width, view.height); // 단추를 누른 순간의 화면
-      const got = await still(snap, my); if (!got || my !== turn) return;
-      let b = got.blob, f35 = 0, note = got.note;
-      if (!got.seen) { say('화면에 보인 만큼 자르는 중…'); try { ({ blob: b, f35 } = await limit(asSeen(b, view), 8000, '자르기')); } catch (e) { note = `화면 범위로 자르지 못함(${e.message})`; console.warn(note); } }
+      const snap = frame(); if (!snap.width) throw new Error('카메라 화면이 아직 나오지 않았습니다. 잠시 뒤 다시 눌러 주세요');
+      const f = $('#camFlash'); f.classList.remove('on'); void f.offsetWidth; f.classList.add('on'); // 장면은 이미 잡혔다: 깜박이면 움직여도 된다
+      await new Promise((ok) => { requestAnimationFrame(() => setTimeout(ok, 0)); setTimeout(ok, 100); });
+      const got = await still(snap), b = got.blob; redo = got.redo; snap.width = snap.height = 0;
       if (my !== turn) return; // 찍는 사이에 닫거나 다른 앱으로 감
-      const f = $('#camFlash'); f.classList.remove('on'); void f.offsetWidth; f.classList.add('on');
       const d = new Date(), p = (n) => String(n).padStart(2, '0');
       const base = `촬영_${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}_${p(d.getHours())}${p(d.getMinutes())}${p(d.getSeconds())}`;
       const name = shots.some((s) => s.name.startsWith(base)) ? `${base}_${shots.length + 1}` : base;
-      const file = new File([b], `${name}.${b.type === 'image/png' ? 'png' : 'jpg'}`, { type: b.type || 'image/jpeg' }); file.f35 = f35; file.note = note; shots.push(file);
+      const file = new File([b], `${name}.${b.type === 'image/png' ? 'png' : 'jpg'}`, { type: b.type || 'image/jpeg' }); file.view = got.view; file.note = got.note; shots.push(file);
       if (!$('#camMany').checked) { close(true); return; }
       const u = URL.createObjectURL(b); urls.push(u); $('#camLast').src = u; $('#camLast').hidden = false;
       count(); say('');
-    } catch (e) { say('찍지 못했습니다: ' + e.message); } finally { busy = false; if (track) $('#camShot').disabled = false; if (my !== turn && stream) say(''); }
+    } catch (e) { say('찍지 못했습니다: ' + e.message); } finally { busy = false; if (track) $('#camShot').disabled = false; if (redo && my === turn && track) start(); }
   }
 
   function shut(go) {
@@ -166,6 +154,6 @@
   $('#camDone').onclick = () => close(true);
   $('#camTorch').onclick = async () => { try { await track.applyConstraints({ advanced: [{ torch: !torch }] }); torch = !torch; $('#camTorch').textContent = torch ? '조명 끄기' : '조명 켜기'; } catch { $('#camTorch').hidden = true; } };
   document.addEventListener('visibilitychange', () => { if ($('#cam').hidden) return; if (document.hidden) stop(); else if (!stream) start(); });
-  Object.assign(root, { open, canUse });
+  Object.assign(root, { open, canUse, findView });
   window.DocCam = root;
 })();

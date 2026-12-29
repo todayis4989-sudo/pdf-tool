@@ -461,6 +461,34 @@
    *  3) 넓게 고른 회색(회색 칠·사진)은 비침이 아니므로 남긴다
    * bw: true 면 흑백(가장자리는 부드럽게), 아니면 색을 살린다. 연필처럼 흐린 글씨는 지워질 수 있어 고르는 항목으로 둔다.
    */
+  function punchHoles(side, w, h, col, CG) {
+    // 여백의 조각 가운데 펀치 구멍(둥근 그림자 호 또는 뚫려 보이는 어두운 원)을 찾는다.
+    // 반지름이 비슷한 것이 세로로 둘 이상 나란할 때만 인정한다. 채점 동그라미(닫힌 고리)·괄호 번호·색 글씨는 구멍이 아니다
+    const c = [];
+    for (const p of side) {
+      const m = p.length; if (m < w / 60) continue;
+      let mx = 0, my = 0, cs = 0; for (const j of p) { mx += j % w; my += (j / w) | 0; if (col) cs += col[j]; }
+      if (col && cs / m > CG) continue;
+      mx /= m; my /= m;
+      let uu = 0, uv = 0, vv = 0, uz = 0, vz = 0, zz = 0; // 원 맞춤(대수적 최소제곱)
+      for (const j of p) { const u = j % w - mx, v = ((j / w) | 0) - my, z = u * u + v * v; uu += u * u; uv += u * v; vv += v * v; uz += u * z; vz += v * z; zz += z; }
+      const solid = (() => { let ax = 1e9, bx = 0, ay = 1e9, by = 0; for (const j of p) { const x = j % w, y = (j / w) | 0; ax = Math.min(ax, x); bx = Math.max(bx, x); ay = Math.min(ay, y); by = Math.max(by, y); } const W = bx - ax + 1, H = by - ay + 1; return Math.abs(W / H - 1) < 0.2 && m / (W * H) > 0.7 && m / (W * H) < 0.86 ? (W + H) / 4 : 0; })();
+      let x = mx, y = my, r = solid, span = 0;
+      if (!solid) {
+        const det = uu * vv - uv * uv; if (det < 1e-6) continue;
+        const a = (uz * vv - vz * uv) / det / 2, b = (vz * uu - uz * uv) / det / 2;
+        x = mx + a; y = my + b; r = Math.sqrt(a * a + b * b + zz / m);
+        let e = 0; const seen = new Uint8Array(72); for (const j of p) { const dx = j % w - x, dy = ((j / w) | 0) - y; e += (Math.hypot(dx, dy) - r) ** 2; seen[Math.floor((Math.atan2(dy, dx) + Math.PI) / (2 * Math.PI) * 71.99)] = 1; }
+        span = seen.reduce((t, v) => t + v, 0) * 5;
+        if (Math.sqrt(e / m) > r * 0.12 || span < 35 || span > 280) continue;
+      }
+      if (r < w * 0.009 || r > w * 0.023) continue;
+      let other = 0; for (const o of side) if (o !== p) for (const j of o) { const d = Math.hypot(j % w - x, ((j / w) | 0) - y); if (d < r * 1.7 && Math.abs(d - r) > r * 0.3) other++; }
+      if (other > m * 0.2) continue; // 안팎에 다른 글씨가 있으면 괄호 번호 같은 글씨
+      c.push({ x, y, r, sure: solid || span >= 90 });
+    }
+    return c.filter((a) => c.some((b) => b !== a && (a.sure || b.sure) && Math.abs(a.x - b.x) < w * 0.012 && Math.abs(a.r - b.r) < Math.max(a.r, b.r) * 0.3 && Math.abs(a.y - b.y) > h * 0.08));
+  }
   function cleanInk(rgba, w, h, bg, f, bw, bh, r, mono) {
     const N = w * h, INK = 158, GROW = 189, EDGE = 235; // 0.62, 0.74, 0.92 × 255
     const out = new Uint8ClampedArray(N * 4), n = new Uint8Array(N), col = mono ? null : new Uint8Array(N);
@@ -501,7 +529,7 @@
       }
     }
     let q = new Int32Array(1 << 16);
-    const tiny = Math.max(2, (w / 1000) ** 2 * 1.4), CS = 34, CG = 18;
+    const tiny = Math.max(2, (w / 1000) ** 2 * 1.4), CS = 34, CG = 18, side = []; // side: 좌우 여백의 작은 조각(펀치 구멍 찾기용)
     for (let s = 0; s < N; s++) {
       if (keep[s] === 1 || keep[s] === 3) continue;
       if (!(n[s] < INK || keep[s] === 4 || (col && col[s] > CS))) continue;
@@ -521,9 +549,12 @@
         for (let p = 0; p < len; p++) { const x = q[p] % w, y = (q[p] / w) | 0; if (x < ax) ax = x; if (x > bx) bx = x; if (y < ay) ay = y; if (y > by) by = y; }
         drop = (ax < 3 || bx > w - 4) && Math.min((bx - ax) / w, (by - ay) / h) < 0.06 && Math.max((bx - ax) / w, (by - ay) / h) < 0.15;
         if (!drop && col && (ax < 3 || bx > w - 4) && bx - ax < w * 0.025) { let c = 0; for (let p = 0; p < len; p++) c += col[q[p]]; drop = c / len > CG; } // 끝에 붙은 색 띠 = 종이 밖 책상
+        if (!drop && (bx < w * 0.1 || ax > w * 0.9) && bx - ax < w * 0.05 && by - ay < w * 0.05) side.push(q.slice(0, len));
       }
       if (drop) for (let p = 0; p < len; p++) keep[q[p]] = 3;
     }
+    const holes = punchHoles(side, w, h, col, CG);
+    for (const c of side) for (const o of holes) if (c.every((j) => (j % w - o.x) ** 2 + (((j / w) | 0) - o.y) ** 2 < (o.r * 1.35) ** 2)) { for (const j of c) keep[j] = 3; break; }
     // 획 둘레 R px 의 번진 가장자리
     const R = Math.max(1, Math.round(w / 1000));
     for (let y = 0; y < h; y++) for (let x = 0, last = -1e9; x < w; x++) { const j = y * w + x; if (keep[j] === 1) { if (x - last > 1) for (let t = Math.max(0, last + R + 1, x - R); t < x; t++) if (keep[y * w + t] !== 1) keep[y * w + t] = 2; last = x; } else if (x - last <= R) keep[j] = 2; else if (keep[j]) keep[j] = 0; }
@@ -547,7 +578,9 @@
           const c = Math.round(c0 + (c1 - c0) * (a - a0) / (a1 - a0));
           for (let d = -T; d <= T; d++) {
             const cc = c + d; if (cc < 0 || cc >= wid) continue;
-            const j = vert ? a * w + cc : cc * w + a, t = Math.min(1, (hi - n[j]) / (hi - lo));
+            const j = vert ? a * w + cc : cc * w + a;
+            if (holes.length && holes.some((o) => (j % w - o.x) ** 2 + (((j / w) | 0) - o.y) ** 2 < (o.r * 1.35) ** 2)) continue;
+            const t = Math.min(1, (hi - n[j]) / (hi - lo));
             if (t <= 0) continue;
             const v2 = 255 - 165 * t, i = j * 4;
             if (v2 < out[i] && (mono || col[j] <= CG)) out[i] = out[i + 1] = out[i + 2] = v2;

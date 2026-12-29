@@ -520,6 +520,7 @@
         let ax = w, bx = 0, ay = h, by = 0;
         for (let p = 0; p < len; p++) { const x = q[p] % w, y = (q[p] / w) | 0; if (x < ax) ax = x; if (x > bx) bx = x; if (y < ay) ay = y; if (y > by) by = y; }
         drop = (ax < 3 || bx > w - 4) && Math.min((bx - ax) / w, (by - ay) / h) < 0.06 && Math.max((bx - ax) / w, (by - ay) / h) < 0.15;
+        if (!drop && col && (ax < 3 || bx > w - 4) && bx - ax < w * 0.025) { let c = 0; for (let p = 0; p < len; p++) c += col[q[p]]; drop = c / len > CG; } // 끝에 붙은 색 띠 = 종이 밖 책상
       }
       if (drop) for (let p = 0; p < len; p++) keep[q[p]] = 3;
     }
@@ -538,11 +539,10 @@
     }
     // 연한 인쇄 점선·밑줄: 진하기로는 뒷면 비침과 갈리지 않으므로 '길게 곧은 줄'이라는 모양으로 찾아 되살린다
     for (const vert of [false, true]) for (const ln of ruleLines(n, w, h, vert)) {
-      const lo = ln.dark, hi = Math.max(lo + 12, 238);
-      if (lo < 130) continue; // 이미 진해 그대로 남은 줄
+      if (ln.dark < 130) continue; // 이미 진해 그대로 남은 줄
       const T = Math.max(1, Math.round(w / 1000)), len = vert ? h : w, wid = vert ? w : h;
       for (let k = 0; k + 1 < ln.pts.length; k++) {
-        const [a0, c0] = ln.pts[k], [a1, c1] = ln.pts[k + 1];
+        const [a0, c0] = ln.pts[k], [a1, c1] = ln.pts[k + 1], lo = Math.min(236, Math.max(ln.dark, (ln.seg[k] + ln.seg[k + 1]) / 2)), hi = Math.min(250, Math.max(lo + 12, 238));
         for (let a = Math.max(0, a0); a < Math.min(len, a1); a++) {
           const c = Math.round(c0 + (c1 - c0) * (a - a0) / (a1 - a0));
           for (let d = -T; d <= T; d++) {
@@ -596,18 +596,84 @@
       const q = fitQuad(tr.map(([k, y]) => [(k - k0) / cols, y]));
       let e = 0; for (const [k, y] of tr) { const x = (k - k0) / cols; e += (q[0] + q[1] * x + q[2] * x * x - y) ** 2; }
       if (Math.sqrt(e / tr.length) > 2.5 * Math.max(1, w / 3000)) continue;
+      // 더 연해진 끝부분: 줄의 연장선 위(±2px)에 옅은 골이 절반 넘게 이어지는 데까지 늘린다
+      for (const dir of [1, -1]) {
+        const base = tr.slice(dir > 0 ? -40 : 0, dir > 0 ? undefined : 40), f = fitLin(base), e0 = dir > 0 ? tr[tr.length - 1] : tr[0];
+        const add = []; let hit = 0, tot = 0, good = 0, dy = 0;
+        for (let k = e0[0] + dir; k >= 0 && k < cols; k += dir) {
+          const y = Math.round(f[0] + f[1] * k + dy); if (y < off + 2 || y >= W - off - 2) break;
+          let v = 1.2, b = -1; for (let d = -2; d <= 2; d++) { const u = D[(y + d) * cols + k]; if (u > v) { v = u; b = y + d; } }
+          tot++; if (b >= 0) { hit++; dy += (b - y) * 0.15; add.push([k, b]); }
+          if (hit / tot >= 0.6) good = add.length; else if (tot > 25) break;
+        }
+        add.length = good; if (dir > 0) tr.push(...add); else tr.unshift(...add.reverse());
+      }
       const pts = tr.map(([k, y]) => [k * step + (win >> 1), y]);
       // 창 절반만큼 잘린 양 끝을 이어 붙인다(그 자리에 실제로 어두운 점이 있을 때만 칠해진다)
       const [p0, p1] = [pts[0], pts[pts.length - 1]], slope = (p1[1] - p0[1]) / Math.max(1, p1[0] - p0[0]);
       pts.unshift([Math.max(0, p0[0] - (win >> 1)), p0[1] - slope * Math.min(p0[0], win >> 1)]);
       pts.push([Math.min(L, p1[0] + (win >> 1)), p1[1] + slope * (win >> 1)]);
-      const T = Math.max(1, Math.round(w / 1000)), dk = [];
-      for (const [a, y] of pts) for (let x = a; x < Math.min(L, a + step); x += 1) { let m = 255; for (let d = -T; d <= T; d++) { const cc = Math.round(y) + d; if (cc >= 0 && cc < W) m = Math.min(m, n[at(x, cc)]); } dk.push(m); }
-      dk.sort((a, b) => a - b);
-      lines.push({ pts, dark: dk[Math.floor(dk.length * 0.35)] });
+      lines.push({ pts });
     }
+    // 점의 어두운 정도: 줄 전체와 자리마다(연한 끝부분도 같은 진하기로 보이게)
+    const T = Math.max(1, Math.round(w / 1000)), p35 = (u) => { u.sort((p, q) => p - q); return u[Math.floor(u.length * 0.35)] ?? 255; };
+    const shade = (l) => {
+      const a0 = Math.max(0, l.pts[0][0]), a1 = Math.min(L, l.pts[l.pts.length - 1][0]), m = new Uint8Array(L).fill(255);
+      for (let x = a0; x < a1; x++) { const y = Math.round(lerpAt(l.pts, x)); for (let d = -T; d <= T; d++) if (y + d >= 0 && y + d < W) m[x] = Math.min(m[x], n[at(x, y + d)]); }
+      l.seg = l.pts.map(([a]) => p35(Array.from(m.subarray(Math.max(a0, a - (win >> 1)), Math.min(a1, a + (win >> 1))))));
+      l.dark = l.dark ?? p35(Array.from(m.subarray(a0, a1)));
+    };
+    lines.forEach(shade); // 늘리기 전의 진하기로 '연한 인쇄 줄'인지 가른다(진한 줄·글씨 줄은 늘리지 않는다)
+    // 글씨에 가려 짧게 잡힌 줄: 나란한 이웃 줄(온전한 것)의 시작·끝까지 그 모양을 따라 늘린다. 점이 없는 자리는 칠해지지 않는다
+    const span = (l) => [l.pts[0][0], l.pts[l.pts.length - 1][0]], mid = (a) => a.sort((p, q) => p - q)[a.length >> 1];
+    if (lines.length >= 4) {
+      const A0 = mid(lines.map((l) => span(l)[0])), A1 = mid(lines.map((l) => span(l)[1]));
+      const full = lines.filter((l) => span(l)[0] <= A0 + step * 2 && span(l)[1] >= A1 - step * 2);
+      const rowMean = (a, c) => { let t = 0, m = 0; for (let x = Math.max(0, a - (win >> 1)); x < Math.min(L, a + (win >> 1)); x++) { t += Math.max(150, n[at(x, c)]); m++; } return t / m; };
+      for (const l of lines) for (const dir of [-1, 1]) {
+        if (l.dark < 130) continue;
+        const end = dir < 0 ? l.pts[0] : l.pts[l.pts.length - 1], goal = dir < 0 ? A0 : A1;
+        if ((goal - end[0]) * dir <= step * 2 || !full.length) continue;
+        const ref = full.reduce((b, f) => (Math.abs(lerpAt(f.pts, end[0]) - end[1]) < Math.abs(lerpAt(b.pts, end[0]) - end[1]) ? f : b));
+        let dy = end[1] - lerpAt(ref.pts, end[0]);
+        for (let a = end[0] + dir * step; (goal - a) * dir >= 0; a += dir * step) {
+          const y = Math.round(lerpAt(ref.pts, a) + dy); if (y < 6 || y > W - 7) break;
+          let b = 0, bv = rowMean(a, y) - 0.6; for (let d = -3; d <= 3; d++) { const v = rowMean(a, y + d); if (v < bv) { bv = v; b = d; } }
+          dy += Math.sign(b) * Math.min(1, Math.abs(b)) * 0.5; // 한 번에 조금씩만 따라간다(위에 붙은 글씨에 끌려가지 않게)
+          const p = [a, lerpAt(ref.pts, a) + dy]; if (dir < 0) l.pts.unshift(p); else l.pts.push(p);
+        }
+      }
+    }
+    // 글씨에 끌려가 휜 자리 바로잡기: 줄마다 2차 곡선(튀는 점은 빼고) + 모든 줄에 공통인 휨(종이가 덜 펴진 모양)
+    if (lines.length >= 4) {
+      const fits = lines.map((l) => { let p = l.pts.map(([a, y]) => [a / L, y]), q = fitQuad(p); for (const lim of [3, 2]) { const o = p.filter(([x, y]) => Math.abs(q[0] + q[1] * x + q[2] * x * x - y) < lim * Math.max(1, w / 3000)); if (o.length > p.length * 0.5) q = fitQuad(o); } return q; });
+      const val = (q, a) => { const x = a / L; return q[0] + q[1] * x + q[2] * x * x; }, common = [];
+      for (let a = 0; a <= L; a += step * 2) { const u = lines.map((l, i) => (a >= l.pts[0][0] && a <= l.pts[l.pts.length - 1][0] ? lerpAt(l.pts, a) - val(fits[i], a) : null)).filter((v) => v !== null); common.push([a, u.length > 2 ? mid(u) : 0]); }
+      lines.forEach((l, i) => { if (l.dark >= 130) l.pts = l.pts.map(([a]) => [a, val(fits[i], a) + lerpAt(common, a)]); });
+      // 자리마다 연한 줄 전부를 함께 견주어 남은 어긋남(±4px)을 맞춘다. 글씨는 몇 줄에만 있으므로 중앙값에 영향을 주지 못한다
+      const faint = lines.filter((l) => l.dark >= 130), hs = step * 2;
+      if (faint.length > 3) {
+        const fix = [];
+        for (let a = hs; a < L - hs; a += step) {
+          const vote = [];
+          for (const l of faint) {
+            if (a < l.pts[0][0] || a > l.pts[l.pts.length - 1][0]) continue;
+            const y = Math.round(lerpAt(l.pts, a)); if (y < 8 || y > W - 9) continue;
+            let b = 0, bv = 1e9, wv = 0; for (let d = -5; d <= 5; d++) { let t = 0; for (let x = a - hs; x < a + hs; x++) t += Math.max(150, n[at(x, y + d)]); if (t < bv) { bv = t; b = d; } if (t > wv) wv = t; }
+            if (wv - bv > hs * 2 * 6) vote.push(b);
+          }
+          if (vote.length > 3) fix.push([a, mid(vote)]);
+        }
+        const sm = fix.map(([a], i) => [a, mid(fix.slice(Math.max(0, i - 2), i + 3).map((v) => v[1]))]);
+        if (sm.length > 2) for (const l of faint) l.pts = l.pts.map(([a, y]) => [a, y + (a <= sm[0][0] ? sm[0][1] : lerpAt(sm, a))]);
+      }
+    }
+    lines.forEach(shade);
     return lines;
   }
+  /** 점들 [k, y] 에 y = a + bk 최소제곱 맞춤 */
+  function fitLin(p) { let sx = 0, sy = 0, xx = 0, xy = 0; for (const [x, y] of p) { sx += x; sy += y; xx += x * x; xy += x * y; } const m = p.length, b = (m * xy - sx * sy) / ((m * xx - sx * sx) || 1); return [(sy - b * sx) / m, b]; }
+  const lerpAt = (pts, a) => { for (let k = 0; k + 1 < pts.length; k++) if (a <= pts[k + 1][0]) { const [a0, y0] = pts[k], [a1, y1] = pts[k + 1]; return y0 + (y1 - y0) * (a - a0) / ((a1 - a0) || 1); } return pts[pts.length - 1][1]; };
   /** 점들 [x, y] 에 y = a + bx + cx² 최소제곱 맞춤 */
   function fitQuad(p) {
     const S = [0, 0, 0, 0, 0], T = [0, 0, 0];

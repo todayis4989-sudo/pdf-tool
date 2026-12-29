@@ -1,10 +1,10 @@
 /* 오프라인 캐시용 서비스 워커 (tools/gen_sw.py 가 생성 — 직접 고치지 말 것) */
-const VERSION = '3abd54965772';
+const VERSION = 'd55bdcfeae2c';
 const CACHE = 'pdf-tool-' + VERSION;
-const ASSETS = [["./","44c71efe77afab0d"],
+const ASSETS = [["./","94c9c591f6bb04ca"],
 [".nojekyll","e3b0c44298fc1c14"],
 ["app.css","abd38073ddf05eea"],
-["app.js","e88927bce9b2bf2a"],
+["app.js","2d7012a33e8fce91"],
 ["imgpdf.js","c7718dae321a0d3f"],
 ["licenses.html","066b8178b497e223"],
 ["manifest.webmanifest","d32576db3bc4682f"],
@@ -224,7 +224,7 @@ const ASSETS = [["./","44c71efe77afab0d"],
 ["lib/tesseract/core/LICENSE","c6596eb7be8581c1"],
 ["lib/tesseract/core/tesseract-core-lstm.wasm.js","775a35df6f2ae100"],
 ["lib/tesseract/core/tesseract-core-simd-lstm.wasm.js","9d7c43fb206dc9f4"],
-["index.html","44c71efe77afab0d"]];
+["index.html","94c9c591f6bb04ca"]];
 
 async function tell(msg) {
   for (const c of await self.clients.matchAll({ includeUncontrolled: true })) c.postMessage(msg);

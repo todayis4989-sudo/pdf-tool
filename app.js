@@ -702,29 +702,15 @@ function syncPhotoOut() {
   // 사진으로 저장하면서 아무 보정도 없으면 고칠 것이 없다 → 펴기를 켜 둔다
   if (img && photoFix().mode === 'none') { $('#photoWarp').checked = $('#photoCurl').checked = true; autoFix = true; }
   else if (!img && autoFix) { $('#photoWarp').checked = $('#photoCurl').checked = false; autoFix = false; }
-  if (photoItems.length) $('#photoName').placeholder = photoNameHint();
+  $('#photoName').placeholder = photoNameHint();
   document.querySelectorAll('#photo .pdfonly').forEach((e) => { e.hidden = img; });
   $('#photoRun').textContent = img ? '사진 보정하기' : 'PDF 만들기';
 }
 document.querySelectorAll('input[name=pout]').forEach((e) => e.addEventListener('change', syncPhotoOut));
-// 고른 항목을 기억해 다음에 열 때 그대로 둔다
-const PHOTO_OPTS = ['photoWarp', 'photoCurl', 'photoWhite', 'photoClean', 'photoMark'];
+// 앱을 열 때마다 index.html 의 기본값(PNG·흑백·비침 지우기)으로 시작한다. 앞 판이 기억해 둔 선택은 지운다
+try { localStorage.removeItem('photoOpts'); } catch { /* 무시 */ }
 const syncClean = () => { $('#photoCleanRow').hidden = document.querySelector('input[name=pcolor]:checked').value === 'gray'; };
-try {
-  const o = JSON.parse(localStorage.getItem('photoOpts') || 'null');
-  if (o) {
-    PHOTO_OPTS.forEach((k) => { if (typeof o[k] === 'boolean') $('#' + k).checked = o[k]; });
-    for (const k of ['pout', 'pcolor']) { const e = document.querySelector(`input[name=${k}][value="${o[k]}"]`); if (e) e.checked = true; }
-    $('#whiteKind').hidden = !$('#photoWhite').checked;
-  }
-} catch { /* 저장소를 못 쓰면 기본값 */ }
-$('#photo').addEventListener('change', (e) => {
-  if (!/^(checkbox|radio)$/.test(e.target.type)) return;
-  syncClean();
-  const o = {}; PHOTO_OPTS.forEach((k) => { o[k] = $('#' + k).checked; });
-  for (const k of ['pout', 'pcolor']) o[k] = document.querySelector(`input[name=${k}]:checked`).value;
-  try { localStorage.setItem('photoOpts', JSON.stringify(o)); } catch { /* 무시 */ }
-});
+document.querySelectorAll('input[name=pcolor]').forEach((e) => e.addEventListener('change', syncClean));
 syncClean(); syncPhotoOut();
 if (!APP) { $('#webTag').hidden = $('#webNote').hidden = false; }
 

@@ -63,22 +63,22 @@
     <ol id="photoList" class="list"></ol>
     <fieldset>
       <legend>무엇으로 만들까요</legend>
-      <label class="opt"><input type="radio" name="pout" value="pdf" checked> PDF 한 파일로 묶기</label>
+      <label class="opt"><input type="radio" name="pout" value="pdf"> PDF 한 파일로 묶기</label>
       <label class="opt"><input type="radio" name="pout" value="jpg"> 사진으로 저장 — JPG <span class="hint">(보정만. 용량이 작아 보내기 좋음)</span></label>
-      <label class="opt"><input type="radio" name="pout" value="png"> 사진으로 저장 — PNG <span class="hint">(보정만. 압축 손실 없음, 용량 큼)</span></label>
+      <label class="opt"><input type="radio" name="pout" value="png" checked> 사진으로 저장 — PNG <span class="hint">(보정만. 압축 손실 없음, 용량 큼)</span></label>
     </fieldset>
     <fieldset>
       <legend>보정 (필요한 것만 체크)</legend>
-      <label class="opt"><input type="checkbox" id="photoWarp"> 틀어진 것 바로잡기 <span class="hint">(비스듬히 찍힌 종이를 네 모서리에 맞춰 반듯하게)</span></label>
-      <label class="opt"><input type="checkbox" id="photoCurl"> 휜 종이 펴기 <span class="hint">(표 선·밑줄처럼 긴 직선을 찾아 곧게. 선이 없으면 그대로)</span></label>
-      <label class="opt"><input type="checkbox" id="photoWhite"> 그림자 제거 <span class="hint">(종이 배경을 고르고 하얗게)</span></label>
-      <div id="whiteKind" class="sub3" hidden>
-        <label class="opt"><input type="radio" name="pcolor" value="color" checked> 색 살리기 <span class="hint">(색 글씨·도장·형광펜 그대로)</span></label>
+      <label class="opt"><input type="checkbox" id="photoWarp" checked> 틀어진 것 바로잡기 <span class="hint">(비스듬히 찍힌 종이를 네 모서리에 맞춰 반듯하게)</span></label>
+      <label class="opt"><input type="checkbox" id="photoCurl" checked> 휜 종이 펴기 <span class="hint">(표 선·밑줄처럼 긴 직선을 찾아 곧게. 선이 없으면 그대로)</span></label>
+      <label class="opt"><input type="checkbox" id="photoWhite" checked> 그림자 제거 <span class="hint">(종이 배경을 고르고 하얗게)</span></label>
+      <div id="whiteKind" class="sub3">
+        <label class="opt"><input type="radio" name="pcolor" value="color"> 색 살리기 <span class="hint">(색 글씨·도장·형광펜 그대로)</span></label>
         <label class="opt"><input type="radio" name="pcolor" value="gray"> 회색조로 <span class="hint">(연필·흐린 글씨 보존)</span></label>
-        <label class="opt"><input type="radio" name="pcolor" value="bw"> 흑백으로 선명하게 <span class="hint">(글씨 또렷)</span></label>
+        <label class="opt"><input type="radio" name="pcolor" value="bw" checked> 흑백으로 선명하게 <span class="hint">(글씨 또렷)</span></label>
         <label class="opt" id="photoCleanRow"><input type="checkbox" id="photoClean" checked> 뒷면 비침·얼룩 지우기 <span class="hint">(연필처럼 흐린 글씨나 연한 회색 칠이 있으면 끄세요)</span></label>
       </div>
-      <label class="opt"><input type="checkbox" id="photoMark" checked> 카메라 워터마크 지우기 <span class="hint">(사진 아래쪽 흰 글씨 — 갤럭시 'Galaxy S25 Ultra · 날짜 시간' 등)</span></label>
+      <label class="opt"><input type="checkbox" id="photoMark"> 카메라 워터마크 지우기 <span class="hint">(사진 아래쪽 흰 글씨 — 갤럭시 'Galaxy S25 Ultra · 날짜 시간' 등)</span></label>
       <p class="hint">위 세 가지를 모두 끄면 사진은 원본 그대로이고 워터마크 자리만 고칩니다. 틀어진 것을 바로잡을 때는 사진마다 <b>[모서리 맞추기]</b>로 확인·수정하세요. 보정은 원본 해상도로 계산합니다.</p>
       <label class="field pdfonly">용지 크기
         <select id="photoPage"><option value="auto" selected>자동 — A4 비율에 가까우면 A4에 꽉 맞춤, 아니면 사진 비율 그대로</option><option value="a4fill">A4에 꽉 맞춤 (문서)</option><option value="a4">A4 용지에 넣기 (남는 곳 흰 여백)</option><option value="fit">사진 비율 그대로</option></select></label>

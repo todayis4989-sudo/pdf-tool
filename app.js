@@ -209,6 +209,13 @@ async function run(msg, fn, cancellable = false) {
   try { await Promise.race([fn(), stopped]); } catch (e) { if (e && e.cancelled) showNote('작업을 취소했습니다.'); else showError(e); } finally { busy(false); }
 }
 
+/** 결과 상자를 비우고 맨 위로 */
+function clearResult() {
+  document.querySelectorAll('#resultList canvas').forEach((c) => { c.width = 0; });
+  $('#resultList').innerHTML = $('#resultActions').innerHTML = ''; $('#result').hidden = true;
+  window.scrollTo({ top: 0, behavior: 'smooth' });
+}
+
 /* ---------- 합치기 ---------- */
 const mergeItems = [];
 function renderMerge() {
@@ -225,7 +232,7 @@ function renderMerge() {
     };
     up.onclick = () => { if (i > 0) { [mergeItems[i - 1], mergeItems[i]] = [mergeItems[i], mergeItems[i - 1]]; renderMerge(); } };
     dn.onclick = () => { if (i < mergeItems.length - 1) { [mergeItems[i + 1], mergeItems[i]] = [mergeItems[i], mergeItems[i + 1]]; renderMerge(); } };
-    rm.onclick = () => { mergeItems.splice(i, 1); renderMerge(); };
+    rm.onclick = () => { mergeItems.splice(i, 1); renderMerge(); if (!mergeItems.length) { $('#mergeName').value = ''; $('#mergeName').placeholder = '합본.pdf'; clearResult(); } }; // 마지막 파일을 빼면 처음 화면으로
     ol.appendChild(li);
   });
   if (mergeItems.length && !$('#mergeName').value) $('#mergeName').placeholder = mergeItems[0].name.replace(/\.pdf$/i, '') + '_합본.pdf';
@@ -367,7 +374,7 @@ function renderPhotos() {
     er.onclick = async () => { const r = await editBoxes(it.prev, it.boxes, it.keepInk); if (r) { it.boxes = r.boxes; it.keepInk = r.keepInk; renderPhotos(); } };
     up.onclick = () => { if (i > 0) { [photoItems[i - 1], photoItems[i]] = [photoItems[i], photoItems[i - 1]]; renderPhotos(); } };
     dn.onclick = () => { if (i < photoItems.length - 1) { [photoItems[i + 1], photoItems[i]] = [photoItems[i], photoItems[i + 1]]; renderPhotos(); } };
-    rm.onclick = () => { photoItems.splice(i, 1); it.prev.width = it.thumb.width = 0; renderPhotos(); }; // 미리보기 메모리도 바로 돌려준다
+    rm.onclick = () => { photoItems.splice(i, 1); it.prev.width = it.thumb.width = 0; renderPhotos(); if (!photoItems.length) { $('#photoName').value = ''; $('#photoName').placeholder = photoNameHint(); clearResult(); } }; // 미리보기 메모리도 바로 돌려준다
     ol.appendChild(li);
   });
   if (photoItems.length && !$('#photoName').value) $('#photoName').placeholder = photoNameHint();
@@ -673,7 +680,7 @@ function photoReset(files, more = []) {
   document.querySelectorAll('#resultList canvas').forEach((c) => { c.width = 0; });
   window.scrollTo({ top: 0, behavior: 'smooth' });
   if (!APP) toast('저장했습니다. 다음 사진을 추가하세요.'); // 앱은 저장·원본 삭제 결과를 이미 알렸다
-  if (!more.length) { $('#resultList').innerHTML = $('#resultActions').innerHTML = ''; $('#result').hidden = true; return; } // 사진은 깨끗이 비운다
+  if (!more.length) { clearResult(); return; } // 사진은 깨끗이 비운다
   showNote(files.length > 1 ? `저장했습니다 — ${files.length}장` : `저장했습니다 — ${files[0].name}`);
   const add = (t, cls, fn) => { const b = document.createElement('button'); b.className = 'btn ' + cls; b.textContent = t; b.onclick = fn; $('#resultActions').appendChild(b); };
   if (navigator.canShare || APP) add('방금 저장한 것 공유', '', () => share(files));

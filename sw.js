@@ -1,19 +1,19 @@
 /* 오프라인 캐시용 서비스 워커 (tools/gen_sw.py 가 생성 — 직접 고치지 말 것) */
-const VERSION = '5b3616b584e9';
+const VERSION = '4dc6fb90657d';
 const CACHE = 'pdf-tool-' + VERSION;
 const ASSETS = [["./","8fde3f533fca6d4f"],
 [".nojekyll","e3b0c44298fc1c14"],
 ["app.css","abd38073ddf05eea"],
-["app.js","593d759c47180b61"],
-["imgpdf.js","c7718dae321a0d3f"],
+["app.js","62364f5f66c42157"],
+["imgpdf.js","e420937a235fa30d"],
 ["licenses.html","066b8178b497e223"],
 ["manifest.webmanifest","d32576db3bc4682f"],
 ["mp4cut.js","6ce66ff300f58ebf"],
 ["ocrlayer.js","af50f3f823e1cb69"],
 ["pdfcore.js","7ddc49b5301bd6fb"],
 ["preprocess.js","2f651c8d5e0cf68c"],
-["scan.js","834cd9a272d92a1b"],
-["scanjob.js","4286ba1debb5c0b3"],
+["scan.js","01967e86f8650e17"],
+["scanjob.js","bc83fa5d018e150e"],
 ["icons/icon-192-maskable.png","65e855f10da21df1"],
 ["icons/icon-192.png","922145854fdc543c"],
 ["icons/icon-512-maskable.png","2129ce9492ef96c6"],

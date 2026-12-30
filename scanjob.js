@@ -4,6 +4,7 @@
   const inWorker = typeof document === 'undefined';
   if (inWorker) importScripts('scan.js');
   const S = () => root.Scan;
+  const TURN = ['', '오른쪽으로 90°', '180°', '왼쪽으로 90°'];
   const MAX_SCAN_PIXELS = 40e6; // 문서 보정 계산 상한(메모리 보호)
   const decode = (blob, opts = {}) => createImageBitmap(blob, { imageOrientation: 'from-image', ...opts });
   const canvas = (w, h) => { if (inWorker) return new OffscreenCanvas(w, h); const c = document.createElement('canvas'); c.width = w; c.height = h; return c; };
@@ -38,21 +39,23 @@
   /** 문서 보정 1장: 원본 해상도로 펴기 → 조명 평탄화 → PNG(enc 를 주면 그 형식) */
   async function scanOne(it, fix, notes, enc, tick) {
     const { mode, warp, curl: straighten, unmark, clean } = fix;
+    const rot = it.rot || 0, rw = rot & 1 ? it.h : it.w, rh = rot & 1 ? it.w : it.h; // it.w·h 는 바로 세운 크기, rw·rh 는 파일에 든 크기
     let bmp = await decode(it.blob);
     let k = 1;
     if (bmp.width * bmp.height > MAX_SCAN_PIXELS) {
       k = Math.sqrt(MAX_SCAN_PIXELS / (bmp.width * bmp.height));
       bmp.close();
-      bmp = await decode(it.blob, { resizeWidth: Math.round(it.w * k), resizeHeight: Math.round(it.h * k), resizeQuality: 'high' });
+      bmp = await decode(it.blob, { resizeWidth: Math.round(rw * k), resizeHeight: Math.round(rh * k), resizeQuality: 'high' });
       notes.push(`${it.name}: 메모리 보호를 위해 ${bmp.width}×${bmp.height}px로 줄여 보정했습니다`);
     }
-    const sw = bmp.width, sh = bmp.height;
+    let sw = bmp.width, sh = bmp.height;
     const c = canvas(sw, sh);
     const cx = c.getContext('2d'); cx.drawImage(bmp, 0, 0); bmp.close();
     let src = cx.getImageData(0, 0, sw, sh).data;
     c.width = c.height = 0;
+    if (unmark) { await tick('워터마크 찾는 중'); eraseCameraMark(src, sw, sh, it.name, notes); } // 워터마크는 찍힌 방향 그대로일 때 아래쪽에 있다
+    if (rot) { const t = S().turnPx(src, sw, sh, rot); src = t.d; sw = t.w; sh = t.h; notes.push(`${it.name}: 글이 바로 서도록 ${TURN[rot]} 돌렸습니다`); }
     await eraseBoxes(src, sw, sh, it, notes, tick);
-    if (unmark) { await tick('워터마크 찾는 중'); eraseCameraMark(src, sw, sh, it.name, notes); }
     if (!warp && it.quadSrc !== 'full' && (straighten || mode !== 'flat')) notes.push(`${it.name}: 종이 밖 배경까지 함께 보정되어 종이 둘레가 얼룩지거나 모양이 어색할 수 있습니다. [틀어진 것 바로잡기]도 함께 체크하면 종이만 남아 깨끗합니다`);
     if (warp && it.quadSrc === 'full') notes.push(`${it.name}: 종이 모서리를 찾지 못해 틀어진 것을 바로잡지 못했습니다. 사진 목록의 [모서리 맞추기]로 네 모서리를 맞춘 뒤 다시 눌러 주세요`);
     if (warp && it.quadSrc === 'frame' && it.cut) notes.push(`${it.name}: 종이 밖(책상·스프링 등)까지 찍혀, 인쇄된 사각틀 둘레의 여백만 남기고 잘랐습니다. 더 남기려면 [모서리 맞추기]로 넓혀 주세요`);
@@ -96,12 +99,13 @@
     if (bmp.width * bmp.height > 110e6) { bmp.close(); notes.push(`${it.name}: 사진이 너무 커서 워터마크를 지우지 못했습니다`); return null; }
     const c = canvas(bmp.width, bmp.height);
     const cx = c.getContext('2d', { willReadFrequently: true }); cx.drawImage(bmp, 0, 0); bmp.close();
-    const im = cx.getImageData(0, 0, c.width, c.height);
+    let im = cx.getImageData(0, 0, c.width, c.height);
     await tick('워터마크 찾는 중');
     let out = null;
-    const done = await eraseBoxes(im.data, c.width, c.height, it, notes, tick);
     const mark = fix.unmark && eraseCameraMark(im.data, c.width, c.height, it.name, notes);
-    if (done || mark) { cx.putImageData(im, 0, 0); out = await enc(c); }
+    if (it.rot) { const t = S().turnPx(im.data, c.width, c.height, it.rot); im = new ImageData(t.d, t.w, t.h); c.width = t.w; c.height = t.h; notes.push(`${it.name}: 글이 바로 서도록 ${TURN[it.rot]} 돌렸습니다`); }
+    const done = await eraseBoxes(im.data, c.width, c.height, it, notes, tick);
+    if (done || mark || it.rot) { cx.putImageData(im, 0, 0); out = await enc(c); }
     c.width = c.height = 0;
     return out;
   }

@@ -115,6 +115,7 @@
         if (pngBitDepth(bytes) === 16) notes.push(`${name}: 16비트 PNG라 8비트로 저장했습니다(색 단계 감소)`);
         img = await doc.embedPng(bytes);
       } else throw new Error(`지원하지 않는 이미지 형식입니다: ${name}`);
+      for (let t = images[k].turn || 0; t > 0; t--) orient = [0, 6, 7, 8, 5, 2, 3, 4, 1][orient]; // 시계 방향 90° 더: 사진 데이터는 그대로, 놓는 방향만 바꾼다
 
       const swap = orient >= 5;
       const dwPx = swap ? img.height : img.width, dhPx = swap ? img.width : img.height; // 보이는 크기(px)

@@ -241,6 +241,58 @@
     return det.found ? { ...det, by: 'paper' } : { ...det, by: null };
   }
 
+  /** 화소를 시계 방향으로 90°×t 돌린다. 반환: { d, w, h } */
+  function turnPx(d, w, h, t) {
+    t &= 3; if (!t) return { d, w, h };
+    const s = new Uint32Array(d.buffer, d.byteOffset, w * h), o = new Uint32Array(w * h), W = t === 2 ? w : h, H = t === 2 ? h : w;
+    for (let y = 0, i = 0; y < h; y++) for (let x = 0; x < w; x++, i++) o[t === 1 ? x * W + W - 1 - y : t === 2 ? (H - 1 - y) * W + W - 1 - x : (H - 1 - x) * W + y] = s[i];
+    return { d: new Uint8ClampedArray(o.buffer), w: W, h: H };
+  }
+
+  /**
+   * 글줄이 가로로 놓였는지 본다. 점선·틀처럼 길거나 아주 작은 것을 뺀 '글씨 덩이'만 모아, 줄 사이 빈틈이 어느 쪽으로 나타나는지 잰다.
+   * 실측(사진·결과 71장): 바로 선 것은 가로÷세로 2.2~7.0, 옆으로 누운 것은 0.20.
+   * 반환: null(글이 적어 모름) 또는 { side: 옆으로 누움, ratio,
+   *   strips: 글이 많은 띠 둘(회색조 { g, w, h }) — 옆으로 누운 것은 시계 방향으로 한 번 돌려 둔 것 }
+   */
+  function textAxis(rgba, w0, h0, quad) {
+    const z = outSize(quad, null), k = Math.min(1, 1400 / Math.max(z.w, z.h)), w = Math.max(1, Math.round(z.w * k)), h = Math.max(1, Math.round(z.h * k)), N = w * h, L = Math.max(w, h);
+    const f = flatten(warp(rgba, w0, h0, quad, w, h), w, h, 'bw', true, null), a = new Uint8Array(N), st = new Int32Array(N), ink = new Uint8Array(N).fill(255), cs = [];
+    for (let i = 0; i < N; i++) a[i] = f[i * 4] < 140 ? 1 : 0;
+    for (let s = 0; s < N; s++) {
+      if (a[s] !== 1) continue;
+      let n = 1, x0 = w, x1 = 0, y0 = h, y1 = 0; st[0] = s; a[s] = 2;
+      for (let i = 0; i < n; i++) {
+        const j = st[i], x = j % w, y = (j / w) | 0;
+        if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y;
+        for (let Y = Math.max(0, y - 1); Y <= Math.min(h - 1, y + 1); Y++) for (let X = Math.max(0, x - 1); X <= Math.min(w - 1, x + 1); X++) { const t = Y * w + X; if (a[t] === 1) { a[t] = 2; st[n++] = t; } }
+      }
+      const m = Math.max(x1 - x0, y1 - y0) + 1;
+      if (m < L * 0.007 || m > L * 0.12 || n < 8) continue;
+      cs.push([x0, y0, x1, y1]); for (let i = 0; i < n; i++) ink[st[i]] = f[st[i] * 4];
+    }
+    if (cs.length < 40) return null;
+    const prof = (i, len) => { const v = new Float32Array(len); for (const c of cs) for (let t = c[i]; t <= c[i + 2]; t++) v[t] += c[3 - i] - c[1 - i] + 1; return v; }; // i: 0 가로 자리, 1 세로 자리
+    const wob = (v) => { // 둘레 평균에서 얼마나 출렁이나
+      let lo = 0, hi = v.length - 1; while (lo < hi && !v[lo]) lo++; while (hi > lo && !v[hi]) hi--;
+      const W = Math.round(L * 0.03), c = [0]; for (let t = lo; t <= hi; t++) c.push(c[c.length - 1] + v[t]);
+      const n = hi - lo + 1; let s = 0; for (let i = 0; i < n; i++) { const p = Math.max(0, i - W), q = Math.min(n, i + W + 1); s += (v[lo + i] - (c[q] - c[p]) / (q - p)) ** 2; }
+      return Math.sqrt(s / n) / (c[n] / n);
+    };
+    const row = prof(1, h), col = prof(0, w), r = wob(row), c = wob(col), side = c > r * 1.6 && c > 0.6;
+    // 읽어 볼 띠
+    const px = new Uint8Array(N), W = side ? h : w, H = side ? w : h;
+    if (side) for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) px[x * W + W - 1 - y] = ink[y * w + x]; else px.set(ink);
+    const cum = new Float64Array(H + 1); for (let y = 0; y < H; y++) { let s = 0; for (let x = 0; x < W; x++) if (px[y * W + x] < 255) s++; cum[y + 1] = cum[y] + s; }
+    const sh = Math.round(H * 0.28), used = [], strips = []; // 겹치지 않는 띠 둘: 첫째로 판단이 안 서면 둘째도 읽는다
+    for (let n = 0; n < 2; n++) {
+      let best = 0, by = -1;
+      for (let y = 0; y + sh <= H; y += 4) if (cum[y + sh] - cum[y] > best && used.every((u) => Math.abs(u - y) >= sh)) { best = cum[y + sh] - cum[y]; by = y; }
+      if (by >= 0) { used.push(by); strips.push({ g: px.slice(by * W, (by + sh) * W), w: W, h: sh }); }
+    }
+    return { side, ratio: r / c, strips };
+  }
+
   /** 종이 모양으로 그럴듯한지 검사: 볼록, 각 20~97% 넓이, 내각 60~120°, 마주 보는 변 길이 비 0.6 이상 */
   function plausible(q, w, h, maxArea = 0.97) {
     const area = polyArea(q);
@@ -1367,5 +1419,5 @@
     return filled;
   }
 
-  return { ruleLines, eraseBox, exifF35, trueAspect, detectQuad, detectFrame, findPage, outSize, warp, flatten, polyArea, measureCurl, dispGrid, findCameraMark, eraseMark };
+  return { turnPx, textAxis, ruleLines, eraseBox, exifF35, trueAspect, detectQuad, detectFrame, findPage, outSize, warp, flatten, polyArea, measureCurl, dispGrid, findCameraMark, eraseMark };
 });

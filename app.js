@@ -344,8 +344,64 @@ $('#videoRun').addEventListener('click', () => {
 });
 
 /* ---------- 사진 → PDF ---------- */
-const photoItems = []; // {name, bytes, type, w, h(바로 세운 크기), prev(미리보기 캔버스), thumb, quad, auto, quadSrc}
+const photoItems = []; // {name, bytes, type, w, h(바로 세운 크기), rot(파일 방향에서 시계 방향으로 돌린 90° 수), prev(미리보기 캔버스), thumb, quad, auto, quadSrc}
 const MAX_SCAN_PIXELS = 40e6; // 문서 보정 계산 상한(메모리 보호)
+
+/** 캔버스를 시계 방향으로 90°×t 돌린 새 캔버스(앞 것은 비운다) */
+function turnCanvas(c, t) {
+  const o = document.createElement('canvas'); o.width = t & 1 ? c.height : c.width; o.height = t & 1 ? c.width : c.height;
+  const x = o.getContext('2d'); x.translate(o.width / 2, o.height / 2); x.rotate(t * Math.PI / 2); x.drawImage(c, -c.width / 2, -c.height / 2);
+  c.width = c.height = 0; return o;
+}
+/** 사진을 90°×t 더 돌리고 종이를 다시 찾는다 */
+function turnPhoto(it, t) {
+  it.rot = ((it.rot || 0) + t) & 3;
+  if (t & 1) [it.w, it.h] = [it.h, it.w];
+  it.prev = turnCanvas(it.prev, t); it.thumb = turnCanvas(it.thumb, t);
+  for (let n = 0; n < t; n++) if (it.boxes) it.boxes = it.boxes.map((b) => ({ ...b, x0: 1 - b.y1, y0: b.x0, x1: 1 - b.y0, y1: b.x1 }));
+  findPaper(it);
+}
+function findPaper(it) {
+  const pd = it.prev.getContext('2d').getImageData(0, 0, it.prev.width, it.prev.height);
+  const det = window.Scan.findPage(pd.data, it.prev.width, it.prev.height), k2 = it.w / it.prev.width;
+  it.auto = det.found ? scaleQuad(det.quad, k2) : null;
+  it.autoSrc = det.by === 'frame' ? 'frame' : 'auto';
+  it.quad = it.auto || fullQuad(it.w, it.h);
+  it.quadSrc = det.found ? it.autoSrc : 'full';
+  it.inset = det.inset || null; it.cut = !!det.cut; // 사각틀 기준일 때: 편 그림에서 틀이 놓이는 자리, 바깥을 잘랐는지
+  return { pd, quad: det.found ? det.quad : fullQuad(it.prev.width, it.prev.height) };
+}
+/** 글 띠를 그대로와 거꾸로 읽혀 어느 쪽이 글답게 읽히는지. 반환: 거꾸로 읽은 쪽이 앞서는 정도(신뢰도 차) */
+async function upsideScore(ws, strips) {
+  const score = async (w, strip, flip) => {
+    const c = document.createElement('canvas'); c.width = strip.w; c.height = strip.h;
+    const im = new ImageData(strip.w, strip.h), n = strip.g.length;
+    for (let j = 0; j < n; j++) { const v = strip.g[flip ? n - 1 - j : j], i = j * 4; im.data[i] = im.data[i + 1] = im.data[i + 2] = v; im.data[i + 3] = 255; }
+    c.getContext('2d').putImageData(im, 0, 0);
+    const { data } = await w.recognize(await ocrBlob(c), {}, { blocks: true, text: true }); c.width = 0;
+    let s = 0, m = 0;
+    for (const b of data.blocks || []) for (const p of b.paragraphs) for (const l of p.lines) for (const q of l.words) { const t = q.text.replace(/[^가-힣A-Za-z0-9]/g, '').length; s += q.confidence * t; m += t; }
+    return m ? s / m : 0;
+  };
+  // 실측(76장): 첫 띠의 차가 8 미만일 때 둘째 띠까지 더하면 모두 맞았다. 두 방향은 인식기 둘로 동시에 읽는다
+  let sum = 0;
+  for (const st of strips) {
+    const [a, b] = await Promise.all([score(ws[0], st, false), score(ws[1], st, true)]);
+    sum += b - a;
+    if (Math.abs(sum) >= 8) break;
+  }
+  return sum;
+}
+/** 옆으로 눕거나 거꾸로 찍힌 사진 바로 세우기. ocr: 글자 인식기 둘(처음 필요할 때 띄운다) */
+async function uprightPhoto(it, found, ocr) {
+  const ax = window.Scan.textAxis(found.pd.data, it.prev.width, it.prev.height, found.quad);
+  if (!ax || !ax.strips.length) return;
+  let d = null, tm;
+  try { d = await Promise.race([ocr().then((ws) => upsideScore(ws, ax.strips)), new Promise((_, no) => { tm = setTimeout(() => no(new Error('시간 초과')), 25000); })]); } catch (e) { console.warn('방향 읽기 실패', e); } finally { clearTimeout(tm); }
+  const sure = d !== null && Math.abs(d) >= 6;
+  if (ax.side && (sure || it.auto)) { turnPhoto(it, d > 0 ? 3 : 1); it.turned = sure ? 'auto' : 'unsure'; } // 종이도 글도 뚜렷하지 않은 사진(풍경 등)은 그대로 둔다
+  else if (!ax.side && ax.ratio > 1.8 && d !== null && d > 5) { turnPhoto(it, 2); it.turned = 'auto'; } // 거꾸로인지는 차이가 뚜렷할 때만
+}
 
 function canvasFromBitmap(bmp, maxSide) {
   const s = Math.min(1, maxSide / Math.max(bmp.width, bmp.height));
@@ -365,11 +421,12 @@ function renderPhotos() {
     const li = document.createElement('li');
     const src = { auto: '자동으로 찾음', frame: '인쇄 테두리 기준', full: '사진 전체', manual: '직접 맞춤' }[it.quadSrc];
     li.innerHTML = `<div class="thumbrow"><span class="tc"></span><div><div class="name">${i + 1}. ${esc(it.name)}</div>
-      <div class="meta">${it.w}×${it.h}px · ${fmtSize(it.bytes.length)} · 모서리: ${src}</div></div></div>
-      <div class="ctrl"><button class="btn grow">모서리 맞추기</button><button class="btn grow">지울 곳 지정${it.boxes && it.boxes.length ? ` (${it.boxes.length})` : ''}</button>
-      <button class="btn" title="위로">▲</button><button class="btn" title="아래로">▼</button><button class="btn" title="빼기">✕</button></div>`;
+      <div class="meta">${it.w}×${it.h}px · ${fmtSize(it.bytes.length)} · 모서리: ${src}${it.turned ? (it.turned === 'unsure' ? ' · <b>방향을 바꿨지만 확실하지 않습니다. 거꾸로면 [돌리기]를 누르세요</b>' : ' · 방향 바로 세움') : ''}</div></div></div>
+      <div class="ctrl"><button class="btn grow">모서리 맞추기</button><button class="btn grow">지울 곳 지정${it.boxes && it.boxes.length ? ` (${it.boxes.length})` : ''}</button></div>
+      <div class="ctrl"><button class="btn grow" title="오른쪽으로 90° 돌리기">돌리기 ↻</button><button class="btn" title="위로">▲</button><button class="btn" title="아래로">▼</button><button class="btn" title="빼기">✕</button></div>`;
     li.querySelector('.tc').appendChild(it.thumb);
-    const [ed, er, up, dn, rm] = li.querySelectorAll('button');
+    const [ed, er, tn, up, dn, rm] = li.querySelectorAll('button');
+    tn.onclick = () => { turnPhoto(it, 1); it.turned = null; renderPhotos(); };
     ed.onclick = () => editQuad(it).then(renderPhotos);
     er.onclick = async () => { const r = await editBoxes(it.prev, it.boxes, it.keepInk); if (r) { it.boxes = r.boxes; it.keepInk = r.keepInk; renderPhotos(); } };
     up.onclick = () => { if (i > 0) { [photoItems[i - 1], photoItems[i]] = [photoItems[i], photoItems[i - 1]]; renderPhotos(); } };
@@ -383,7 +440,7 @@ function renderPhotos() {
 $('#photoFiles').addEventListener('change', async (ev) => {
   const files = [...ev.target.files]; ev.target.value = '';
   await run('사진 읽는 중…', async () => {
-    const errs = [];
+    const errs = []; let readers = null;
     for (let k = 0; k < files.length; k++) {
       const f = files[k];
       progress(k, files.length, `${k + 1} / ${files.length}`);
@@ -394,17 +451,18 @@ $('#photoFiles').addEventListener('change', async (ev) => {
       const it = { name: f.name, bytes, type: f.type, w: bmp.width, h: bmp.height,
         prev: canvasFromBitmap(bmp, 1400), thumb: canvasFromBitmap(bmp, 128) };
       bmp.close();
-      const pd = it.prev.getContext('2d').getImageData(0, 0, it.prev.width, it.prev.height);
-      const det = window.Scan.findPage(pd.data, it.prev.width, it.prev.height);
-      const k2 = it.w / it.prev.width;
-      it.auto = det.found ? scaleQuad(det.quad, k2) : null;
-      it.autoSrc = det.by === 'frame' ? 'frame' : 'auto';
-      it.quad = it.auto || fullQuad(it.w, it.h);
-      it.quadSrc = det.found ? it.autoSrc : 'full';
-      it.inset = det.inset || null; it.cut = !!det.cut; // 사각틀 기준일 때: 편 그림에서 틀이 놓이는 자리, 바깥을 잘랐는지
+      await uprightPhoto(it, findPaper(it), async () => {
+        $('#busySub').textContent = `${k + 1} / ${files.length} 글 방향 확인 중`;
+        if (!readers) { // 한 번 실패하면 이번에 추가한 사진들은 방향 확인 없이 넘어간다
+          readers = Promise.all([0, 1].map(async () => { const w = await newWorker('kor', { log: null }); await w.setParameters({ tessedit_pageseg_mode: '6', user_defined_dpi: '150' }); return w; }));
+          readers.catch(() => {});
+        }
+        return readers;
+      });
       photoItems.push(it);
       await nextFrame();
     }
+    if (readers) { killedWorkers++; readers.then((ws) => ws.forEach((w) => w.terminate().catch(() => {})), () => {}); } // 보정할 메모리를 비워 둔다
     renderPhotos();
     if (errs.length) alert(errs.join('\n\n'));
   });
@@ -572,7 +630,7 @@ $('#eraseRun').addEventListener('click', () => {
 });
 
 /*
- * 글자 인식에 넘길 PNG 를 직접 만든다(fflate, 화소 그대로 무손실 RGB).
+ * 글자 인식에 넘길 PNG 를 직접 만든다(화소 그대로 무손실 RGB).
  * 캔버스를 그대로 넘기면 Tesseract.js 가 canvas.toBlob() 으로 PNG 를 만드는데, 크롬은 메인 스레드의 PNG 를 '한가한 틈'
  * (idle task)에만 만들고, 그 틈이 오지 않으면 모바일에서 4초를 기다린 뒤에야 바로 만들기로 넘어간다
  * (Chromium canvas_async_blob_creator.cc: use_idle_encoding, kIdleTaskStartTimeoutDelayMs 4000·끝내기 9000).
@@ -589,14 +647,25 @@ function pngChunk(type, data) {
   dv.setUint32(8 + data.length, (c ^ 0xffffffff) >>> 0);
   return out;
 }
-function ocrBlob(c) {
+/* 압축은 브라우저 내장(CompressionStream)을 쓴다. fflate 의 나눠 압축하기(Zlib)는 같은 무늬가 되풀이되는 글씨 그림에서
+ * 가끔 깨진 PNG 를 만들어 인식기가 'Aborted(-1)' 로 죽었다(시험: 96장 중 1장. 한 번에 압축하는 zlibSync 는 0장). */
+async function ocrBlob(c) {
   const w = c.width, h = c.height, cx = c.getContext('2d'), idat = [];
-  const z = new window.fflate.Zlib({ level: 1 }, (d) => idat.push(pngChunk('IDAT', d)));
   const band = Math.max(1, Math.floor(4e6 / (w * 4)));
-  for (let y0 = 0; y0 < h; y0 += band) {
+  const rows = (y0) => {
     const bh = Math.min(band, h - y0), px = cx.getImageData(0, y0, w, bh).data, raw = new Uint8Array(bh * (1 + w * 3));
     for (let y = 0, o = 0, i = 0; y < bh; y++) { raw[o++] = 0; for (let x = 0; x < w; x++, i += 4) { raw[o++] = px[i]; raw[o++] = px[i + 1]; raw[o++] = px[i + 2]; } }
-    z.push(raw, y0 + bh >= h);
+    return raw;
+  };
+  if (typeof CompressionStream === 'function') {
+    const cs = new CompressionStream('deflate'), rd = cs.readable.getReader(), wr = cs.writable.getWriter();
+    const read = (async () => { for (;;) { const { done, value } = await rd.read(); if (done) return; idat.push(pngChunk('IDAT', value)); } })();
+    const write = (async () => { for (let y = 0; y < h; y += band) await wr.write(rows(y)); await wr.close(); })();
+    await Promise.all([read, write]);
+  } else {
+    const raw = new Uint8Array(h * (1 + w * 3));
+    for (let y = 0; y < h; y += band) raw.set(rows(y), y * (1 + w * 3));
+    idat.push(pngChunk('IDAT', window.fflate.zlibSync(raw, { level: 1 })));
   }
   const hd = new Uint8Array(13), dv = new DataView(hd.buffer);
   dv.setUint32(0, w); dv.setUint32(4, h); hd[8] = 8; hd[9] = 2; // 8비트 RGB
@@ -614,21 +683,24 @@ const eraseCameraMark = (...a) => window.ScanJob.eraseCameraMark(...a);
 async function markPatch(it, notes, unmark) {
   // 색 변환 없이 풀어야 PDF 에 그대로 들어간 원본 사진(DeviceRGB)과 덮는 조각의 색이 같다
   const raw = { colorSpaceConversion: 'none' };
+  const rot = it.rot || 0, rw = rot & 1 ? it.h : it.w, rh = rot & 1 ? it.w : it.h;
   let bmp = await decodeImage(it.bytes, it.type, raw);
   if (bmp.width * bmp.height > MAX_SCAN_PIXELS) {
     const k = Math.sqrt(MAX_SCAN_PIXELS / (bmp.width * bmp.height));
     bmp.close();
-    bmp = await decodeImage(it.bytes, it.type, { ...raw, resizeWidth: Math.round(it.w * k), resizeHeight: Math.round(it.h * k), resizeQuality: 'high' });
+    bmp = await decodeImage(it.bytes, it.type, { ...raw, resizeWidth: Math.round(rw * k), resizeHeight: Math.round(rh * k), resizeQuality: 'high' });
   }
-  const W = bmp.width, H = bmp.height;
+  let W = bmp.width, H = bmp.height;
   const c = document.createElement('canvas'); c.width = W; c.height = H;
   const cx = c.getContext('2d', { willReadFrequently: true }); cx.drawImage(bmp, 0, 0); bmp.close();
-  const px = cx.getImageData(0, 0, W, H).data;
+  let px = cx.getImageData(0, 0, W, H).data;
   c.width = c.height = 0;
   await nextFrame();
+  let mk = unmark ? eraseCameraMark(px, W, H, it.name, notes) : null; // 워터마크는 찍힌 방향 그대로일 때 아래쪽에 있다
+  for (let t = 0; t < rot; t++) { if (mk) mk = { x0: H - mk.y1, y0: mk.x0, x1: H - mk.y0, y1: mk.x1 }; const o = window.Scan.turnPx(px, W, H, 1); px = o.d; W = o.w; H = o.h; }
   const at = (it.boxes || []).map((b) => ({ x0: Math.max(0, Math.floor(b.x0 * W)), y0: Math.max(0, Math.floor(b.y0 * H)), x1: Math.min(W, Math.ceil(b.x1 * W)), y1: Math.min(H, Math.ceil(b.y1 * H)) })).filter((b) => b.x1 > b.x0 && b.y1 > b.y0);
   await window.ScanJob.eraseBoxes(px, W, H, it, notes);
-  if (unmark) { const mk = eraseCameraMark(px, W, H, it.name, notes); if (mk) at.push(mk); }
+  if (mk) at.push(mk);
   // 조각은 상자 전체를 불투명으로 만든다(바뀐 화소만 남기고 둘레를 투명하게 하면 캔버스가 투명 화소의 색을 검정으로
   // 저장해, 보기 프로그램이 줄여 그릴 때 경계가 검은 잔줄로 보였다 — 시험으로 확인)
   const list = [];
@@ -664,7 +736,7 @@ function scanInWorker(job) {
 }
 async function scanJob(it, fix, notes, kind = 'png', only = false) {
   const job = { only, kind, fix, label: $('#busySub').textContent.replace(/ 사진 보정 중$/, '') + ' · ',
-    it: { name: it.name, blob: new Blob([it.bytes], { type: it.type || 'image/jpeg' }), w: it.w, h: it.h, quad: it.quad, quadSrc: it.quadSrc, inset: it.inset, cut: it.cut, boxes: it.boxes, keepInk: it.keepInk } };
+    it: { name: it.name, blob: new Blob([it.bytes], { type: it.type || 'image/jpeg' }), w: it.w, h: it.h, quad: it.quad, quadSrc: it.quadSrc, rot: it.rot, inset: it.inset, cut: it.cut, boxes: it.boxes, keepInk: it.keepInk } };
   let r;
   if (typeof Worker === 'function' && typeof OffscreenCanvas === 'function') {
     try { r = await scanInWorker(job); } catch (e) { console.warn('작업자 실패, 화면 쪽에서 다시 계산', e); }
@@ -739,7 +811,7 @@ async function trashOriginals(saved) {
 async function photosToPhotos(fix) {
   const { mode, unmark } = fix;
   const kind = photoOut(), type = kind === 'png' ? 'image/png' : 'image/jpeg';
-  if (mode === 'none' && !unmark && !photoItems.some((it) => it.boxes && it.boxes.length)) return alert('고칠 내용이 없습니다. [보정]에서 필요한 것을 체크해 주세요.');
+  if (mode === 'none' && !unmark && !photoItems.some((it) => it.rot || (it.boxes && it.boxes.length))) return alert('고칠 내용이 없습니다. [보정]에서 필요한 것을 체크해 주세요.');
   const typed = $('#photoName').value.trim().replace(/\.(pdf|jpe?g|png)$/i, '');
   await run('사진 보정 중…', async () => {
     const files = [], notes = [], used = new Set();
@@ -757,7 +829,7 @@ async function photosToPhotos(fix) {
     }
     files.noZip = true; files.canTrash = APP; files.onSaved = () => photoReset(files);
     const extra = foldNotes(notes);
-    showResult(files, files.length ? `사진 보정 완료: ${files.length}장 (${fix.how || '지정한 곳 지우기'})`
+    showResult(files, files.length ? `사진 보정 완료: ${files.length}장 (${fix.how || (photoItems.some((it) => it.boxes && it.boxes.length) ? '지정한 곳 지우기' : '방향 바로 세우기')})`
       : '고칠 것을 찾지 못해 새 사진을 만들지 않았습니다. [보정]에서 "틀어진 것 바로잡기"를 체크하면 종이를 반듯하게 폅니다.', extra);
   }, true);
 }
@@ -795,7 +867,7 @@ $('#photoRun').addEventListener('click', async () => {
         }
         // 원본 사진은 늘리지 않는다: '자동'이면 사진 비율 그대로
         const patches = unmark || (it.boxes && it.boxes.length) ? await markPatch(it, notes, unmark) : null;
-        imgs.push({ name: it.name, bytes, pageMode: pageSel === 'auto' ? 'fit' : pageSel, patches });
+        imgs.push({ name: it.name, bytes, pageMode: pageSel === 'auto' ? 'fit' : pageSel, patches, turn: it.rot || 0 });
       } else {
         imgs.push({ name: it.name, bytes: await scanJob(it, fix, notes), pageMode: pageSel });
       }
@@ -843,7 +915,12 @@ async function getWorker(lang, onLog) {
   if (worker && workerLang === lang) { worker.__hub.log = onLog; return worker; }
   if (worker) { await worker.terminate(); worker = null; }
   const hub = { log: onLog }; // 생성 중에도 진행 상황을 받을 수 있게 미리 만든다
-  const w = await window.Tesseract.createWorker(lang.split('+'), 1 /* LSTM 전용 */, {
+  const w = await newWorker(lang, hub);
+  w.__hub = hub;
+  worker = w; workerLang = lang;
+  return w;
+}
+const newWorker = (lang, hub) => window.Tesseract.createWorker(lang.split('+'), 1 /* LSTM 전용 */, {
     workerPath: abs('lib/tesseract/worker.min.js'),
     corePath: abs('lib/tesseract/core'),
     langPath: abs('lib/tessdata'),
@@ -852,10 +929,6 @@ async function getWorker(lang, onLog) {
     cacheMethod: 'none', // 모델은 서비스 워커 캐시에 이미 있으므로 중복 저장하지 않음
     logger: (m) => hub.log && hub.log(m),
   });
-  w.__hub = hub;
-  worker = w; workerLang = lang;
-  return w;
-}
 
 /*
  * 인식기(Tesseract 웹어셈블리)가 'RuntimeError: Aborted(-1)' 처럼 죽으면 그 일꾼은 더 쓸 수 없다(사용자 폰: 66쪽 중 34쪽에서).
@@ -1414,7 +1487,7 @@ async function rereadRegion(w, src, bb, padX, padY, track, margin = 0, scale = 1
   cx.fillStyle = '#fff'; cx.fillRect(0, 0, c.width, c.height);
   if (scale !== 1) cx.imageSmoothingQuality = 'high';
   cx.drawImage(src, x0, y0, cw, ch, m, m, dw, dh);
-  const r = await w.recognize(ocrBlob(c), {}, { text: true, blocks: true });
+  const r = await w.recognize(await ocrBlob(c), {}, { text: true, blocks: true });
   c.width = c.height = 0;
   const ls = L.linesFromBlocks(r.data.blocks);
   L.applySpacing(ls, r.data.text);
@@ -1447,7 +1520,7 @@ async function rereadStitched(w, src, bb, cuts, gap, track) {
   const cx = c.getContext('2d', { alpha: false });
   cx.fillStyle = '#fff'; cx.fillRect(0, 0, c.width, c.height);
   for (const s of segs) cx.drawImage(src, s.a, y0, s.b - s.a, y1 - y0, s.ox, 0, s.b - s.a, y1 - y0);
-  const r = await w.recognize(ocrBlob(c), {}, { text: true, blocks: true });
+  const r = await w.recognize(await ocrBlob(c), {}, { text: true, blocks: true });
   c.width = c.height = 0;
   const ls = L.linesFromBlocks(r.data.blocks);
   L.applySpacing(ls, r.data.text);
@@ -1701,7 +1774,7 @@ function startOcr(resume) {
       await step(w.setParameters({ user_defined_dpi: String(Math.round(ocrDpi)), tessedit_pageseg_mode: '3' }));
       // 1차: 그린 그대로 인식
       $('#busySub').textContent = `${stage} · 1차 인식`;
-      let res = await step(w.recognize(ocrBlob(base), {}, { text: true, blocks: true }));
+      let res = await step(w.recognize(await ocrBlob(base), {}, { text: true, blocks: true }));
       let lines = L.linesFromBlocks(res.data.blocks);
       let pass = '원본';
 
@@ -1714,7 +1787,7 @@ function startOcr(resume) {
           $('#busySub').textContent = `${stage} 준비`;
           await step(nextFrame());
           const pc = track(prepCanvas(base, kind));
-          const r2 = await step(w.recognize(ocrBlob(pc), {}, { text: true, blocks: true }));
+          const r2 = await step(w.recognize(await ocrBlob(pc), {}, { text: true, blocks: true }));
           pc.width = pc.height = 0; live.delete(pc);
           const l2 = L.linesFromBlocks(r2.data.blocks);
           const sc = L.qualityScore(l2);
